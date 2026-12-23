@@ -1,0 +1,7 @@
+reference/
+build/
+node_modules/
+*.gpr
+*.rep/
+dist/
+__pycache__/
