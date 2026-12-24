@@ -1,0 +1,14 @@
+#include "version.h"
+1 VERSIONINFO
+FILEVERSION EDITOR_PLUS_NUMBERS
+PRODUCTVERSION EDITOR_PLUS_NUMBERS
+FILETYPE 2
+BEGIN
+    BLOCK "StringFileInfo" BEGIN BLOCK "040904B0" BEGIN
+        VALUE "ProductName", "Unlimiter Editor Plus"
+        VALUE "FileDescription", "Editor add-on, only for TMUnlimiter " UNLIMITER_VERSION
+        VALUE "FileVersion", EDITOR_PLUS_VERSION
+        VALUE "ProductVersion", EDITOR_PLUS_VERSION
+    END END
+    BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
+END
