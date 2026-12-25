@@ -1,7 +1,7 @@
 // Terraform mode: a finished terrain drag is placed by the game's own terrain code (filled area, ground level)
 // instead of TMUnlimiter's border-only version. Preview, sound and undo stay with the normal editor.
 #pragma once
-#include "game.h"
+#include "host.h"
 
 static const DWORD TERRAIN = 0xB3CBF4;               // method table of the game's terrain editor
 
@@ -29,7 +29,7 @@ static DWORD g_table[SLOTS], g_editor;
 static DWORD BuildNode(DWORD coll, DWORD zone, DWORD parent, DWORD depth) {
     if (depth > 16) return 0;
     for (DWORD p = parent; p; p = At(p, 4)) if (At(p, 0) == zone) return 0;
-    DWORD node = (DWORD)((void*(__cdecl*)(DWORD))(NEW_AT + g_shift))(0x28);
+    DWORD node = NewObject(0x28);
     if (!node) return 0;
     NodeInit_F()(node, zone, parent, depth);
     DWORD n = At(coll, 0x14), list = At(coll, 0x18);
@@ -69,21 +69,21 @@ static struct Columns {
     // too high (Expose), so that they are always replaced.
     void Hide(DWORD i, DWORD block, DWORD info, DWORD y) {
         DWORD* h = hidden + i * 5;
-        h[0] = block; h[1] = At(block, 0x24); h[2] = At(block, 0x4C); h[3] = At(block, 0x54); h[4] = At(block, 0x60);
-        At(block, 0x24) = info; At(block, 0x4C) = y;
+        h[0] = block; h[1] = InfoOf(block); h[2] = YOf(block); h[3] = DirOf(block); h[4] = FlagsOf(block);
+        InfoOf(block) = info; YOf(block) = y;
     }
     void Expose(Coord a, Coord b) {
         for (DWORD x = a.x; x <= b.x; x++)
             for (DWORD z = a.z; z <= b.z; z++) {
                 DWORD i = x * sizeZ + z;
-                if (hidden[i * 5]) At(hidden[i * 5], 0x4C) = heights[i] + 1;
+                if (hidden[i * 5]) YOf(hidden[i * 5]) = heights[i] + 1;
             }
     }
     void Unhide(DWORD block) {                       // one block that is about to be removed, or 0 for all
         for (DWORD i = 0; i < count; i++) {
             DWORD* h = hidden + i * 5;
             if (!bad[i] || !h[0] || (block && h[0] != block)) continue;
-            At(h[0], 0x24) = h[1]; At(h[0], 0x4C) = h[2]; At(h[0], 0x54) = h[3]; At(h[0], 0x60) = h[4]; h[0] = 0;
+            InfoOf(h[0]) = h[1]; YOf(h[0]) = h[2]; DirOf(h[0]) = h[3]; FlagsOf(h[0]) = h[4]; h[0] = 0;
         }
     }
 
@@ -96,13 +96,14 @@ static struct Columns {
         if (!lower) return 0;
         for (DWORD i = 0; i < count; i++) {
             if (bad[i]) continue;
-            DWORD b = BlockAt_F()(map, At0(i)), z = ZoneOfBlock_F()(coll, At(b, 0x24)), shape = At(b, 0x60) & 0x3F;
+            DWORD b = BlockAt_F()(map, At0(i)), z = ZoneOfBlock_F()(coll, InfoOf(b)), shape = FlagsOf(b) & SHAPE;
             if (At(z, 0x1C) != 1 || (shape < 32 && FLAT >> shape & 1)) continue;
             bool filled = false; int x = i / sizeZ, y = i % sizeZ;
             for (int k = 0; k < 4 && !filled; k++) {
                 int a = x + (k & 1 ? 1 : -1), c = y + (k & 2 ? 1 : -1);
                 if (a < 0 || c < 0 || a >= (int)sizeX || c >= (int)sizeZ) continue;
-                filled = keepHeights[a * sizeZ + y] >= keepHeights[i] && keepHeights[x * sizeZ + c] >= keepHeights[i] && keepHeights[a * sizeZ + c] >= keepHeights[i];
+                BYTE h = keepHeights[i];
+                filled = keepHeights[a * sizeZ + y] >= h && keepHeights[x * sizeZ + c] >= h && keepHeights[a * sizeZ + c] >= h;
             }
             DWORD below = filled ? 0 : ZoneById_F()(coll, &At(z, 0x34));
             if (below && At(below, 0x1C) == 0 && At(below, 0x30) && keepHeights[i] >= At(z, 0x20)) lower[i] = z;
@@ -169,35 +170,38 @@ static struct Columns {
             Around(i, [&](DWORD k) { if (!waiting[k]) { waiting[k] = 1; queue[to] = k; to = (to + 1) % count; left++; } });
         }
         free(queue); free(waiting);
-        for (DWORD i = 0; i < count; i++) if (bad[i]) { keepTypes[i] = chains[i].ids[chains[i].n - 1]; keepHeights[i] = chains[i].heights[chains[i].n - 1]; }
+        for (DWORD i = 0; i < count; i++) {
+            if (!bad[i]) continue;
+            keepTypes[i] = chains[i].ids[chains[i].n - 1]; keepHeights[i] = chains[i].heights[chains[i].n - 1];
+        }
         if (loose || lowered) Log("columns: %lu not connected to the ground at height %lu, %lu too high for their neighbours", loose, ground, lowered);
         return true;
     }
 
     bool Begin(DWORD m) {
         memset(this, 0, sizeof *this);
-        map = m; coll = At(m, 0x90); sizeX = At(m, 0xA8); sizeZ = At(m, 0xB0); count = sizeX * sizeZ;
+        map = m; coll = Collection(m); sizeX = SizeX(m); sizeZ = SizeZ(m); count = sizeX * sizeZ;
         if (!count || At(m, 0x3C) != count || At(m, 0x44) != count) {
             Log("columns: %lu expected, arrays hold %lu and %lu", count, At(m, 0x3C), At(m, 0x44));
             return false;
         }
         types = (DWORD*)At(m, 0x40); heights = (BYTE*)At(m, 0x48);
-        oldTypes = (DWORD*)malloc(count * 4);
-        keepTypes = (DWORD*)malloc(count * 4); hidden = (DWORD*)calloc(count, 20); chains = (Chain*)calloc(count, sizeof(Chain)); keepHeights = (BYTE*)malloc(count);
-        oldHeights = (BYTE*)malloc(count); placed = (BYTE*)calloc(count, 1); bad = (BYTE*)calloc(count, 1);
+        oldTypes = (DWORD*)malloc(count * 4); keepTypes = (DWORD*)malloc(count * 4); hidden = (DWORD*)calloc(count, 20);
+        oldHeights = (BYTE*)malloc(count); keepHeights = (BYTE*)malloc(count); chains = (Chain*)calloc(count, sizeof(Chain));
+        placed = (BYTE*)calloc(count, 1); bad = (BYTE*)calloc(count, 1);
         if (!oldTypes || !keepTypes || !keepHeights || !oldHeights || !placed || !bad || !hidden || !chains) { Free(); return false; }
         memcpy(oldTypes, types, count * 4); memcpy(oldHeights, heights, count);
         DWORD base = At(coll, 0x38), ground = 0, seen[256] = { 0 };
         DWORD noBlock = 0, noZone = 0, noType = 0, borders = 0;
         for (DWORD i = 0; i < count; i++) {
             DWORD b = BlockAt_F()(map, At0(i));
-            DWORD z = b ? ZoneOfBlock_F()(coll, At(b, 0x24)) : 0;
+            DWORD z = b ? ZoneOfBlock_F()(coll, InfoOf(b)) : 0;
             if (!b) noBlock++;
             else if (!z) { noZone++; bad[i] = 1; }
             else if (At(z, 0x1C) == 1 && !ZoneById_F()(coll, &At(z, 0x38))) { noType++; bad[i] = 1; }
             else {
                 borders += At(z, 0x1C) == 1;
-                keepTypes[i] = At(z, 0x14); keepHeights[i] = (BYTE)At(b, 0x4C);
+                keepTypes[i] = At(z, 0x14); keepHeights[i] = (BYTE)YOf(b);
                 if (z == base) seen[keepHeights[i]]++;
             }
         }
@@ -211,7 +215,8 @@ static struct Columns {
         DWORD handMade = HideHandMade();
         if (handMade) Log("columns: %lu hand-made edges, left alone outside the drag", handMade);
         if (!BuildChains(At(base, 0x14), ground)) { Free(); return false; }
-        for (DWORD i = 0; i < count; i++) if (bad[i]) Hide(i, BlockAt_F()(map, At0(i)), At(ZoneById_F()(coll, &keepTypes[i]), 0x30), keepHeights[i]);
+        for (DWORD i = 0; i < count; i++)
+            if (bad[i]) Hide(i, BlockAt_F()(map, At0(i)), At(ZoneById_F()(coll, &keepTypes[i]), 0x30), keepHeights[i]);
         if (!At(coll, 0x40)) {
             ownTree = BuildNode(coll, base, 0, 0);
             Log("columns: terrain tree %s", ownTree ? "built" : "could not be built");
@@ -231,9 +236,9 @@ static struct Columns {
             ResizeArray_F()(map + 0x4C, count);
             memset((void*)At(map, 0x50), 0, count * 4);
             for (DWORD i = 0; i < count; i++) {
-                void* e = ((void*(__cdecl*)(DWORD))(NEW_AT + g_shift))(0x18);
-                memset(e, 0, 0x18);
-                At(At(map, 0x50), i * 4) = (DWORD)e;
+                DWORD e = NewObject(0x18);
+                memset((void*)e, 0, 0x18);
+                At(At(map, 0x50), i * 4) = e;
             }
             for (DWORD i = 0; i < count; i++) {
                 const Chain& c = chains[i]; DWORD h = At(At(map, 0x50), i * 4);
@@ -246,9 +251,9 @@ static struct Columns {
             if (!bad[i] || chains[i].n < 2) continue;
             DWORD block = hidden[i * 5], *piece = PieceFor_F()(map, At0(i));
             if (!piece) continue;
-            At(block, 0x24) = piece[0]; At(block, 0x54) = piece[4]; At(block, 0x60) = (At(block, 0x60) & ~0x3F) | (piece[5] & 0x3F);
+            InfoOf(block) = piece[0]; DirOf(block) = piece[4]; FlagsOf(block) = (FlagsOf(block) & ~SHAPE) | (piece[5] & SHAPE);
             if (piece[0]) Release_F()(piece[0]);
-            ((void(__cdecl*)(DWORD*))(FREE_AT + g_shift))(piece);
+            FreeObject((DWORD)piece);
         }
         return true;
     }
@@ -278,11 +283,14 @@ static struct Columns {
     DWORD End() {
         DWORD changed = RestoreTypes();
         if (ownHistory) FreeHistory_F()(map + 0x4C);
-        if (ownTree) { At(coll, 0x40) = 0; NodeFree_F()(ownTree); ((void(__cdecl*)(DWORD))(FREE_AT + g_shift))(ownTree); }
+        if (ownTree) { At(coll, 0x40) = 0; NodeFree_F()(ownTree); FreeObject(ownTree); }
         Free();
         return changed;
     }
-    void Free() { free(oldTypes); free(keepTypes); free(keepHeights); free(oldHeights); free(placed); free(bad); free(hidden); free(chains); chains = NULL; oldTypes = keepTypes = hidden = NULL; keepHeights = oldHeights = placed = bad = NULL; }
+    void Free() {
+        free(oldTypes); free(keepTypes); free(hidden); free(oldHeights); free(keepHeights); free(placed); free(bad); free(chains);
+        oldTypes = keepTypes = hidden = NULL; oldHeights = keepHeights = placed = bad = NULL; chains = NULL;
+    }
 } g_columns;
 
 static const DWORD SLOT_ADD = 0x110, SLOT_REMOVE = 0x118;
@@ -325,19 +333,18 @@ static void FreeList() {
     if (!g_tool.list) return;
     FreeBytes_F()(g_tool.list + 0xC);
     FreeIds_F()(g_tool.list);
-    ((void(__cdecl*)(DWORD))(FREE_AT + g_shift))(g_tool.list);
+    FreeObject(g_tool.list);
     g_tool.list = 0;
 }
 
-// TMUnlimiter 2.0.9-rc.1 shows its own wrapper blocks for terrain. They keep the terrain type at +138.
-// The method tables are compared exactly, so any other version is simply not recognised.
+// TMUnlimiter shows its own wrapper blocks for terrain. They keep the terrain type at +138, in all versions looked at.
 static DWORD ZoneOf(DWORD coll, DWORD block) {
-    static const DWORD HIGH = 0x3F14B0A8, FLAT = 0x3F14B1A4, TEMPORARY = 0x3F14AE20;
-    for (int i = 0; i < 4 && block && At(block, 0) == TEMPORARY; i++) block = At(block, 0x130);
+    for (int i = 0; i < 4 && IsHostClass(block, "CGameCtnBlockInfoTemporaryMock"); i++) block = At(block, 0x130);
     if (!block) return 0;
-    if (At(block, 0) == HIGH || At(block, 0) == FLAT) {
+    if (IsHostClass(block, "CGameCtnBlockInfoLandscapeHighMock") || IsHostClass(block, "CGameCtnBlockInfoLandscapeFlatMock")) {
         // TMUnlimiter's own copy of the terrain type. The block field of flat ones is empty, so use the game's type by id.
-        DWORD copy = At(block, 0x138), own = copy ? ZoneById_F()(coll, &At(copy, 0x14)) : 0;
+        DWORD copy = At(block, 0x138); if (!copy || !Readable(copy)) return 0;
+        DWORD own = ZoneById_F()(coll, &At(copy, 0x14));
         return own ? own : copy;
     }
     return ZoneOfBlock_F()(coll, block);
@@ -384,9 +391,26 @@ static void ApplyRect(DWORD block, const StartTile* t, Coord a, Coord b) {
     free(g_tool.states);
     g_tool.states = NULL; g_tool.stateCount = 0;
 }
+// Applies the terrain to the tiles marked in `ok`, in rectangles as big as possible. Clears the marks.
+static void ApplyAllowed(DWORD block, const StartTile* start, BYTE* ok, DWORD x0, DWORD z0, DWORD x1, DWORD z1, DWORD y) {
+    const DWORD w = z1 - z0 + 1;
+    for (DWORD x = x0; x <= x1; x++)
+        for (DWORD z = z0; z <= z1; z++) {
+            if (!ok[(x - x0) * w + z - z0]) continue;
+            DWORD ez = z, ex = x;
+            while (ez < z1 && ok[(x - x0) * w + ez + 1 - z0]) ez++;
+            for (bool full = true; full && ex < x1; ) {
+                for (DWORD k = z; k <= ez; k++) full = full && ok[(ex + 1 - x0) * w + k - z0];
+                if (full) ex++;
+            }
+            for (DWORD i = x; i <= ex; i++) memset(ok + (i - x0) * w + z - z0, 0, ez - z + 1);
+            Coord a = { x, y, z }, b = { ex, y, ez };
+            ApplyRect(block, start, a, b);
+        }
+}
 
 static void Terraform(DWORD editor, DWORD zone) {
-    DWORD map = At(editor, 0x20), coll = At(map, 0x90), sizeX = At(map, 0xA8), sizeZ = At(map, 0xB0);
+    DWORD map = MapOf(editor), coll = Collection(map), sizeX = SizeX(map), sizeZ = SizeZ(map);
     bool flat = At(zone, 0x1C) == 0;
     if (!flat) {                                     // a border block: use the terrain it leads up to
         zone = ZoneById_F()(coll, &At(zone, 0x38));
@@ -412,7 +436,7 @@ static void Terraform(DWORD editor, DWORD zone) {
         g_tool.start = s;
         g_tool.end = e;
         g_tool.dragging = 1;
-        Text err = { 0, At(EMPTY_TEXT + g_shift, 0) };
+        Text err = NoText();
         Chain target; bool known;
         // Start on the same terrain: one storey on top. At its edge there is no room for one: widen it instead.
         // The flat tile of the track's basic terrain (grass) only levels.
@@ -441,19 +465,7 @@ static void Terraform(DWORD editor, DWORD zone) {
             } else {
                 Log("terraform: applying, %d of %d tiles skipped", bad, all);
                 g_step = "placing";
-                for (DWORD x = x0; x <= x1; x++)
-                    for (DWORD z = z0; z <= z1; z++) {       // biggest rectangle of allowed tiles from here
-                        if (!ok[(x - x0) * w + z - z0]) continue;
-                        DWORD ez = z, ex = x;
-                        while (ez < z1 && ok[(x - x0) * w + ez + 1 - z0]) ez++;
-                        for (bool full = true; full && ex < x1; ) {
-                            for (DWORD k = z; k <= ez; k++) full = full && ok[(ex + 1 - x0) * w + k - z0];
-                            if (full) ex++;
-                        }
-                        for (DWORD i = x; i <= ex; i++) memset(ok + (i - x0) * w + z - z0, 0, ez - z + 1);
-                        Coord a = { x, s.y, z }, b = { ex, s.y, ez };
-                        ApplyRect(block, &start, a, b);
-                    }
+                ApplyAllowed(block, &start, ok, x0, z0, x1, z1, s.y);
             }
         }
         free(ok);

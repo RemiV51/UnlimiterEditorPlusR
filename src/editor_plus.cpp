@@ -1,34 +1,20 @@
-// Unlimiter Editor Plus: an add-on for TMUnlimiter's editor. A panel behind the block icons, a button for Terraform mode
-// (terrain.h) and one for oversize mode (oversize.h). This file finds TMUnlimiter, hooks the editor and runs the parts.
+// Unlimiter Editor Plus: an add-on for TMUnlimiter's editor. A panel behind the block icons, a button for Terraform mode (terrain.h),
+// one for oversize mode (oversize.h) and one for copy mode (copy.h). This file finds TMUnlimiter, hooks the editor and runs the parts.
 #include "version.h"
 #include "terrain.h"
 #include "oversize.h"
+#include "copy.h"
 
 static const DWORD CATALOG = 0xB38734;                // method table of the block editor
 static const DWORD SLOT_MOUSE = 0xA8, SLOT_PLACE = 0x104, MOUSE_FN = 0x477A50;
 static DWORD g_mouseFn;
 
-// Editor Plus uses functions and tables inside TMUnlimiter by address. They are different in every build, and calling the
-// wrong place would crash the game. So it only runs with the one build it was made for, and not at all without TMUnlimiter.
+// Editor Plus needs TMUnlimiter 2.0 or newer. With an older one, or without it, nothing in the game is changed.
 #define UNLIMITER L"TMUnlimiter.dll"
-enum Host { HOST_MISSING, HOST_OTHER, HOST_RIGHT };
-static Host FindHost() {
-    static const BYTE BUILD[8] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x4C, 0x01, 0x00 };         // builds the interface
-    static const BYTE EXTRA[8] = { 0x53, 0x8B, 0xD9, 0x56, 0x57, 0x8B, 0x4B, 0x0C }, VERSION[8] = { 0x8B, 0x49, 0x1C, 0x8B, 0x01, 0xFF, 0x60, 0x08 };
-    const DWORD base = (DWORD)GetModuleHandleW(UNLIMITER);
-    if (!base) return HOST_MISSING;
-    return base == 0x3F000000 && At(base + At(base, 0x3C), 8) == 0x6A459B4C && Readable(0x3F01D160) && !memcmp((void*)0x3F01D160, BUILD, 8)
-        && !memcmp((void*)0x3F00EF40, EXTRA, 8) && !memcmp((void*)0x3F0178D0, VERSION, 8) ? HOST_RIGHT : HOST_OTHER;
-}
+static Host FindHost() { return ReadHost((DWORD)GetModuleHandleW(UNLIMITER)); }
 static void SayOff(Host host) {
-    Log(host == HOST_MISSING ? "SWITCHED OFF: TMUnlimiter is not loaded. Editor Plus needs TMUnlimiter " UNLIMITER_VERSION "."
-                        : "SWITCHED OFF: this is another version of TMUnlimiter. Editor Plus only works with TMUnlimiter " UNLIMITER_VERSION ".");
-}
-// The "Current track version" of TMUnlimiter's settings: 0 Vanilla, 1 to 6 older TMUnlimiter versions, 7 TMUnlimiter 2.0
-static DWORD TrackVersion(DWORD map) {
-    typedef DWORD(__thiscall* Get)(DWORD);
-    DWORD extra = ((Get)0x3F00EF40)(map);                               // what TMUnlimiter keeps for this track
-    return extra ? ((Get)0x3F0178D0)(extra) : 0;
+    if (host == HOST_MISSING) Log("SWITCHED OFF: TMUnlimiter is not loaded. Editor Plus needs TMUnlimiter 2.0 or newer.");
+    else Log("SWITCHED OFF: TMUnlimiter %s is too old. Editor Plus needs TMUnlimiter 2.0 or newer.", g_hostVersion);
 }
 
 static bool Matches(DWORD slot, DWORD expect) {
@@ -52,15 +38,23 @@ static void Restore(DWORD slot, void* ours, DWORD original) {               // u
 
 static int __fastcall PlaceStub(DWORD editor, DWORD, DWORD block) {
     if (g_terraform && block) {
-        DWORD zone = ZoneOf(At(At(editor, 0x20), 0x90), block);
-        Log("place: block table=%08lX kind=%lu, %s", At(block, 0), At(block, 0x7C), zone ? "terrain" : "not terrain, left to TMUnlimiter");
+        DWORD zone = ZoneOf(Collection(MapOf(editor)), block);
         if (zone) { Terraform(editor, zone); return 1; }
     }
     return PlaceArea_F()(editor, block);
 }
 
+// The panel was clicked beside the icons: selects the block of that cell
+static void ClickBeside(DWORD ui) {
+    HWND w = GetForegroundWindow(); POINT p; RECT r;
+    if (!GetCursorPos(&p) || !ScreenToClient(w, &p) || !GetClientRect(w, &r) || !r.right || !r.bottom) return;
+    int k = CellAt(p.x * SCREEN_W / r.right, p.y * SCREEN_H / r.bottom);
+    if (k >= 0) ClickSlot(ui, k);
+}
+
 // Called between frames. `editor` was checked by the caller.
 static void PanelUpdate(DWORD editor) {
+    g_uiShown = false;
     if (g_panelOff) return;
     __try {
         DWORD ui = At(editor, 0xB8);
@@ -69,27 +63,23 @@ static void PanelUpdate(DWORD editor) {
         if (!frame || !Readable(frame) || At(frame, 0) != FRAME + g_shift) return;
         if (!Contains(frame, g_panel)) {
             AddPanel(frame);
+            AddCopyPanel(frame);
 #ifdef DEVELOPER
             static bool logged;
             if (!logged) { logged = true; LogFrame(frame); }
 #endif
         }
         if (At(frame, 0xFC) & 0x4000) return;                                        // the whole interface is hidden
+        g_uiShown = true;
         Show(g_panel, true); Show(g_hill, true);
         ShowOn(g_hill, g_terraform);
-        UpdateOversize(editor, TrackVersion(At(editor, 0x20)));
+        Show(g_copyButton, !g_copyOff); ShowOn(g_copyButton, g_copy);
+        UpdateOversize(editor, TrackVersion(MapOf(editor)));
         UpdateIcons(editor, ui);
-        if (g_panelClicked) {
-            g_panelClicked = false;
-            HWND w = GetForegroundWindow(); POINT p; RECT r;
-            if (!GetCursorPos(&p) || !ScreenToClient(w, &p) || !GetClientRect(w, &r) || !r.right || !r.bottom) return;
-            int k = CellAt(p.x * SCREEN_W / r.right, p.y * SCREEN_H / r.bottom);
-            bool done = k >= 0 && ClickSlot(ui, k);
-            Log("panel: click at %ld,%ld of %ldx%ld, cell %d%s", p.x, p.y, r.right, r.bottom, k + 1, done ? " selected" : "");
-        }
+        if (g_panelClicked) { g_panelClicked = false; ClickBeside(ui); }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Log("panel: FAILED, switched off until the game restarts");
-        g_panelOff = true; g_terraform = g_oversize = false;                         // no button left to turn it off with
+        g_panelOff = true; g_terraform = g_oversize = false; SetCopy(editor, false, true);     // no button left to turn it off with
     }
 }
 
@@ -100,13 +90,14 @@ static void Poll() {
     if (!g_seen) { g_hillClicked = false; return; }
     if (!Readable(g_seen) || At(g_seen, 0) != g_seenTable) {                // the editor was closed
         g_seen = 0; g_hillClicked = g_sizeClicked = g_panelClicked = false;
+        ForgetCopy();
         if (g_terraform || g_oversize) Log("editor closed: modes off");
         g_terraform = g_oversize = false;
         ForgetBlocks();
         return;
     }
     if (g_hillClicked) {
-        g_hillClicked = false; g_terraform = !g_terraform;
+        g_hillClicked = false; g_terraform = !g_terraform; SetCopy(g_seen, false, true);
         Log("terraform %s", g_terraform ? "on" : "off");
         Sound(g_seen, g_terraform ? SOUND_ON : SOUND_OFF);
     }
@@ -117,6 +108,8 @@ static void CALLBACK OnTimer(HWND, UINT, UINT_PTR, DWORD) {
     busy = true;
     Poll();
     if (g_seen) PanelUpdate(g_seen);
+    if (g_seen && g_uiShown) UpdateCopy(g_seen);                            // not during a test drive, for example
+    else ForgetClicks();                                                    // nor later, when the interface is back
     busy = false;
 }
 
@@ -126,7 +119,10 @@ static void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
     if (!checked) {                                                         // all mods are loaded by now
         checked = true;
         Host host = FindHost();
-        if (host != HOST_RIGHT) { off = true; SayOff(host); Restore(CATALOG + SLOT_PLACE, PlaceStub, PlaceArea_AT + g_shift); Restore(CATALOG + SLOT_MOUSE, MouseStub, g_mouseFn); }
+        if (host != HOST_RIGHT) {
+            off = true; SayOff(host);
+            Restore(CATALOG + SLOT_PLACE, PlaceStub, PlaceArea_AT + g_shift); Restore(CATALOG + SLOT_MOUSE, MouseStub, g_mouseFn);
+        } else if (!g_rebuild) { g_copyOff = true; Log("copy: not available, TMUnlimiter's rebuild function was not found"); }
     }
     if (off) return;
     g_seen = editor; g_seenTable = At(editor, 0);
@@ -136,6 +132,7 @@ static void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
     }
     Poll();
     if (g_size && !g_panelOff && !g_oversize) KeepInside(editor, event);      // only where the button to change it exists
+    if (g_copy) TakeClick(editor, event);
 }
 
 __declspec(naked) static void MouseStub() {
@@ -162,7 +159,7 @@ static LONG CALLBACK OnException(EXCEPTION_POINTERS* x) {
         for (DWORD p = sp; p + 4 <= end && p < sp + 0x600 && n < 360; p += 4) {
             DWORD v = *(DWORD*)p;
             if (v >= lo + 0x1000 && v < lo + 0x728000) n += sprintf(stack + n, " %lX", v - g_shift);
-            else if (v >= 0x3F001000 && v < 0x3F136000) n += sprintf(stack + n, " %lX", v);
+            else if (InHost(v)) n += sprintf(stack + n, " %lX", v);
         }
     }
     bool game = at >= lo && at < lo + 0xA69000;
@@ -186,14 +183,15 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (FILE* f = _wfopen(g_log, L"w")) fclose(f);                          // only the last start is of interest
     g_shift = (DWORD)GetModuleHandleW(NULL) - 0x400000;
     g_mouseFn = MOUSE_FN + g_shift;
-    Log("Editor Plus " EDITOR_PLUS_VERSION " for TMUnlimiter " UNLIMITER_VERSION ", exe=%p unlimiter=%p", GetModuleHandleW(NULL), GetModuleHandleW(UNLIMITER));
+    Log("Editor Plus " EDITOR_PLUS_VERSION " for TMUnlimiter 2.0 and newer, tested with " UNLIMITER_TESTED ", exe=%p unlimiter=%p",
+        GetModuleHandleW(NULL), GetModuleHandleW(UNLIMITER));
     Host host = FindHost();
-    if (host == HOST_OTHER) { SayOff(host); return TRUE; }                       // nothing was changed yet
+    if (host == HOST_OLD) { SayOff(host); return TRUE; }                       // nothing was changed yet
     bool ok = Matches(CATALOG + SLOT_MOUSE, MOUSE_FN);
     ok = Matches(CATALOG + SLOT_PLACE, PlaceArea_AT) && ok;
-    for (auto& e : EXPECTED)
-        if (!Readable(e.at + g_shift) || memcmp((void*)(e.at + g_shift), e.code, 8)) { Log("code at %lX differs", e.at); ok = false; }
+    ok = SameCode("game", EXPECTED) && ok;
     if (ok && !PanelGameMatches()) g_panelOff = true;
+    if (ok && !CopyGameMatches()) g_copyOff = true;
     if (!ok || !BuildTable()) { Log("game does not match, doing nothing"); return TRUE; }
     AddVectoredExceptionHandler(0, OnException);
     ok = Swap(CATALOG + SLOT_PLACE, PlaceStub) && Swap(CATALOG + SLOT_MOUSE, MouseStub);

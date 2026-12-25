@@ -6,7 +6,7 @@ FILETYPE 2
 BEGIN
     BLOCK "StringFileInfo" BEGIN BLOCK "040904B0" BEGIN
         VALUE "ProductName", "Unlimiter Editor Plus"
-        VALUE "FileDescription", "Editor add-on, only for TMUnlimiter " UNLIMITER_VERSION
+        VALUE "FileDescription", "Editor add-on for TMUnlimiter 2.0 and newer"
         VALUE "FileVersion", EDITOR_PLUS_VERSION
         VALUE "ProductVersion", EDITOR_PLUS_VERSION
     END END

@@ -1,5 +1,6 @@
 // Access to the game: its functions, memory and sounds, and the log file.
-// All addresses are for load address 400000 and shifted at run time. See docs/research.md.
+// All addresses are for load address 400000 and shifted at run time.
+// docs/research.md, which the comments refer to, are working notes that are not part of the repository.
 #pragma once
 #include <windows.h>
 #include <stdio.h>
@@ -21,6 +22,29 @@ static void Log(const char* fmt, ...) {
 }
 
 static DWORD& At(DWORD obj, DWORD off) { return *(DWORD*)(obj + off); }
+
+// Fields of the game's objects that are used in many places. See docs/research.md for the rest.
+static DWORD& MapOf(DWORD editor) { return At(editor, 0x20); }
+static DWORD& OwnerOf(DWORD editor) { return At(editor, 0x1C); }
+static DWORD& Collection(DWORD map) { return At(map, 0x90); }            // the block types of an environment
+static DWORD& Held(DWORD map) { return At(map, 0x94); }                  // the block in hand, or 0
+static DWORD& SizeX(DWORD map) { return At(map, 0xA8); }
+static DWORD& SizeY(DWORD map) { return At(map, 0xAC); }
+static DWORD& SizeZ(DWORD map) { return At(map, 0xB0); }
+static DWORD& BlockCount(DWORD map) { return At(map, 0x54); }
+static DWORD& BlockNo(DWORD map, DWORD i) { return At(At(map, 0x58), i * 4); }
+// A placed block
+static DWORD& InfoOf(DWORD block) { return At(block, 0x24); }            // its type
+static DWORD& XOf(DWORD block) { return At(block, 0x48); }
+static DWORD& YOf(DWORD block) { return At(block, 0x4C); }
+static DWORD& ZOf(DWORD block) { return At(block, 0x50); }
+static DWORD& DirOf(DWORD block) { return At(block, 0x54); }             // 0 +z, 1 -x, 2 -z, 3 +x
+static DWORD& FlagsOf(DWORD block) { return At(block, 0x60); }
+static const DWORD SHAPE = 0x3F, ANY_VARIANT = 0xFC0, GROUND_VERSION = 0x1000, PLACED_LAST = 0x10000;     // its flags
+// Calls use(block, index) for every block of a track. `use` must not add or remove blocks.
+template <class F> static void EachBlock(DWORD map, F use) {
+    for (DWORD i = 0; i < BlockCount(map); i++) { DWORD b = BlockNo(map, i); if (b && InfoOf(b)) use(b, i); }
+}
 
 struct Coord { DWORD x, y, z; };
 struct Text { DWORD length; DWORD chars; };          // the game's string
@@ -56,8 +80,33 @@ GAME(Release,      0x924910, void, DWORD object)
 GAME(EditorSound, 0x59C130, void, DWORD owner, int sound, int variant)
 GAME(PlaceArea,    0x4AAAE0, int, DWORD editor, DWORD block)            // what the editor normally calls
 static const DWORD NEW_AT = 0x403079, FREE_AT = 0x402F70, EMPTY_TEXT = 0xBBF7DC;
+static DWORD NewObject(DWORD size) { return ((DWORD(__cdecl*)(DWORD))(NEW_AT + g_shift))(size); }
+static void FreeObject(DWORD object) { ((void(__cdecl*)(DWORD))(FREE_AT + g_shift))(object); }
+static Text NoText() { Text t = { 0, At(EMPTY_TEXT + g_shift, 0) }; return t; }
 
-static const struct { DWORD at; BYTE code[8]; } EXPECTED[] = {
+// Before anything is changed, the start of every function that is used is compared with what it should be
+static bool Readable(DWORD a) {
+    MEMORY_BASIC_INFORMATION m;
+    return VirtualQuery((void*)a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+}
+struct Code { DWORD at; BYTE code[8]; };
+struct Handler { DWORD at, handler; };               // starts with push -1 / push handler; the handler's address is different in each
+template <int N> static bool SameCode(const char* part, const Code (&list)[N]) {
+    bool same = true;
+    for (auto& e : list) if (!Readable(e.at + g_shift) || memcmp((void*)(e.at + g_shift), e.code, 8)) { Log("%s: code at %lX differs", part, e.at); same = false; }
+    return same;
+}
+template <int N> static bool SameHandlers(const char* part, const Handler (&list)[N]) {
+    bool same = true;
+    for (auto& h : list) {
+        DWORD a = h.at + g_shift;
+        if (Readable(a) && *(WORD*)a == 0xFF6A && *(BYTE*)(a + 2) == 0x68 && *(DWORD*)(a + 3) == h.handler + g_shift) continue;
+        Log("%s: code at %lX differs", part, h.at); same = false;
+    }
+    return same;
+}
+
+static const Code EXPECTED[] = {
     { 0x60DA10, { 0x53, 0x55, 0x56, 0x8B, 0xE9, 0x57, 0x8D, 0x7D } },
     { 0x60D820, { 0x53, 0x55, 0x56, 0x57, 0x8D, 0x79, 0x20, 0x8B } },
     { 0x610580, { 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x0C, 0x56, 0x57 } },
@@ -77,12 +126,7 @@ static const struct { DWORD at; BYTE code[8]; } EXPECTED[] = {
     { 0x924910, { 0x51, 0x53, 0x8B, 0xD9, 0x57, 0x8B, 0x7B, 0x04 } },
 };
 
-static bool Readable(DWORD a) {
-    MEMORY_BASIC_INFORMATION m;
-    return VirtualQuery((void*)a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-}
-
 static const int SOUND_ON = 0x15, SOUND_OFF = 0x14, SOUND_REFUSED = 0x17;  // the editor's place, other and error sounds
 static void Sound(DWORD editor, int sound) {
-    if (At(editor, 0x1C)) EditorSound_F()(At(editor, 0x1C), sound, -1);
+    if (OwnerOf(editor)) EditorSound_F()(OwnerOf(editor), sound, -1);
 }

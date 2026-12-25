@@ -1,4 +1,4 @@
-// Our controls in TMUnlimiter's interface: the backdrop behind the block icons and two buttons left of the bulldozer.
+// Our controls in TMUnlimiter's interface: the backdrop behind the block icons and three buttons left of the bulldozer.
 // The backdrop: TMUnlimiter moves the icons into a frame of its own and leaves vanilla's
 // backdrop behind, so clicks beside an icon reach the track. This adds one picture to that frame, behind the icons.
 // A control under the mouse takes the click, and the editor then ignores it (4A80A0 asks 4D4450 first).
@@ -29,22 +29,21 @@ static float& Float(DWORD obj, DWORD off) { return *(float*)(obj + off); }
 typedef void(__thiscall* Method0)(DWORD);
 static void Call(DWORD obj, DWORD slot) { ((Method0)At(At(obj, 0), slot))(obj); }
 
-static const struct { DWORD at, handler; } PANEL_HANDLERS[] = {          // push -1 / push handler / mov eax,fs:[0]
-    { 0x76FBF0, 0xAC6FB2 }, { 0x849190, 0xAD4CCD }, { 0x7B2D40, 0xACB98B }, { 0x7735D0, 0xAC7530 }, { 0x846010, 0xAD4B0B }, { 0x9255C0, 0xAE30B8 }, { 0x69A420, 0xAB2190 } };
-static const struct { DWORD at; BYTE code[8]; } PANEL_CODE[] = {
-    { 0x844650, { 0x53, 0x56, 0x8B, 0xF1, 0xE8, 0x17, 0xC2, 0x02 } }, { 0x84EC50, { 0x8B, 0x41, 0x18, 0x0F, 0xAF, 0x44, 0x24, 0x08 } },
-    { 0x762F40, { 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x10, 0x8B, 0xF1 } }, { 0x923E60, { 0x83, 0x41, 0x04, 0x01, 0x8B, 0x41, 0x04, 0xC3 } },
+static const Handler PANEL_HANDLERS[] = {
+    { 0x76FBF0, 0xAC6FB2 }, { 0x849190, 0xAD4CCD }, { 0x7B2D40, 0xACB98B }, { 0x7735D0, 0xAC7530 }, { 0x846010, 0xAD4B0B },
+    { 0x9255C0, 0xAE30B8 }, { 0x69A420, 0xAB2190 },
+};
+static const Code PANEL_CODE[] = {
+    { 0x844650, { 0x53, 0x56, 0x8B, 0xF1, 0xE8, 0x17, 0xC2, 0x02 } },
+    { 0x84EC50, { 0x8B, 0x41, 0x18, 0x0F, 0xAF, 0x44, 0x24, 0x08 } },
+    { 0x762F40, { 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x10, 0x8B, 0xF1 } },
+    { 0x923E60, { 0x83, 0x41, 0x04, 0x01, 0x8B, 0x41, 0x04, 0xC3 } },
     { 0x935400, { 0x8B, 0x01, 0x8B, 0xC8, 0x81, 0xE1, 0x00, 0x00 } },
     { 0x8587F0, { 0x33, 0xC0, 0x39, 0x44, 0x24, 0x04, 0x56, 0x8B } },
-    { UNFOCUS, { 0x8B, 0x4C, 0x24, 0x04, 0x85, 0xC9, 0x74, 0x1D } } };
-static bool PanelGameMatches() {                                        // before TMUnlimiter changes the game's code
-    for (auto& h : PANEL_HANDLERS) {
-        DWORD a = h.at + g_shift;
-        if (!Readable(a) || *(WORD*)a != 0xFF6A || *(BYTE*)(a + 2) != 0x68 || *(DWORD*)(a + 3) != h.handler + g_shift) { Log("panel: code at %lX differs", h.at); return false; }
-    }
-    for (auto& e : PANEL_CODE) if (!Readable(e.at + g_shift) || memcmp((void*)(e.at + g_shift), e.code, 8)) { Log("panel: code at %lX differs", e.at); return false; }
-    return true;
-}
+    { UNFOCUS, { 0x8B, 0x4C, 0x24, 0x04, 0x85, 0xC9, 0x74, 0x1D } },
+};
+static bool PanelGameMatches() { return SameHandlers("panel", PANEL_HANDLERS) & SameCode("panel", PANEL_CODE); }      // before TMUnlimiter changes the game's code
+
 // All places are pixels on a 1907x996 screenshot. The game stretches its interface over the whole window:
 // x runs from 1 (left) to -1 (right), y from 0.75 (top) to -0.75 (bottom).
 static const float SCREEN_W = 1907, SCREEN_H = 996;
@@ -82,7 +81,6 @@ static void PanelPixel(float x, float y, BYTE* out) {
     out[3] = (BYTE)(p[3] * 255 + 0.5f);
 }
 
-static DWORD NewObject(DWORD size) { return (DWORD)((void*(__cdecl*)(DWORD))(NEW_AT + g_shift))(size); }
 typedef void (*Pixel)(float, float, BYTE*);
 static DWORD MakeBitmap(DWORD w, DWORD h, float realW, float realH, Pixel pixel) {
     DWORD bitmap = BitmapInit_F()(NewObject(0x78)), size[2] = { w, h };
@@ -149,6 +147,10 @@ static float SizeShape(float x, float y) {                              // a sma
     static const Point CORNER[3] = { { 20, 20 }, { 12, 20 }, { 20, 12 } };
     return min(d, Outside(CORNER, 3, fabsf(x - 32), fabsf(y - 32)));    // the same in all four corners
 }
+static float CopyShape(float x, float y) {                              // two tiles, one behind the other
+    float front = Rect(x, y, 27, 27, 53, 53) - 4, back = Rect(x, y, 11, 11, 37, 37) - 4;
+    return min(front, max(back, 6 - front));
+}
 static void ButtonPixel(float d, float y, bool on, bool hover, BYTE* out) {   // bytes are blue, green, red, alpha
     static const float RING[2][3] = { { 108, 112, 112 }, { 255, 112, 24 } };
     static const float TOP_[2][3] = { { 224, 226, 226 }, { 255, 255, 255 } }, END[2][3] = { { 172, 176, 176 }, { 255, 226, 200 } };
@@ -160,7 +162,14 @@ static void ButtonPixel(float d, float y, bool on, bool hover, BYTE* out) {   //
     }
     out[3] = (BYTE)(all * 255 + 0.5f);
 }
-template <float (*SHAPE)(float, float), bool ON, bool HOVER> static void Button(float x, float y, BYTE* out) { ButtonPixel(SHAPE(x, y), y, ON, HOVER, out); }
+typedef float (*Shape)(float, float);
+template <Shape SHAPE_, bool ON, bool HOVER> static void Button(float x, float y, BYTE* out) { ButtonPixel(SHAPE_(x, y), y, ON, HOVER, out); }
+template <Shape SHAPE_> static DWORD ButtonIcon() {                     // all four states of a button
+    static const Pixel STATE[4] = { Button<SHAPE_, false, false>, Button<SHAPE_, true, false>, Button<SHAPE_, false, true>, Button<SHAPE_, true, true> };
+    DWORD icon = NewIcon();
+    for (int i = 0; i < 4; i++) SetPicture(icon, i, MakeBitmap(64, 64, 64, 64, STATE[i]));
+    return icon;
+}
 
 static void SizeDimPixel(float x, float y, BYTE* out) {                 // the same button when it is not available
     out[0] = 110; out[1] = 126; out[2] = 124;
@@ -176,17 +185,17 @@ static void LogFrame(DWORD frame) {
     DWORD n = At(frame, 0x144), list = At(frame, 0x148), places = At(frame, 0x15C);
     Log("panel: %lu controls in TMUnlimiter's frame", n);
     for (DWORD i = 0; i < n; i++) {
-        DWORD c = At(list, i * 4); const char* name = NameOf_F()((DWORD*)(c + 0x18)); const float* m = (float*)(places + i * 0x30); const Box* b = (Box*)(c + 0xB8);
-        Log("  %-22s table %lX flags %05lX at %.3f %.3f %.3f  box %.3f %.3f half %.3f %.3f  size %.3f %.3f", name ? name : "-", At(c, 0) - g_shift, At(c, 0xFC),
-            m[9], m[10], m[11], b->x, b->y, b->halfX, b->halfY, Float(c, 0xA0), Float(c, 0xA4));
+        DWORD c = At(list, i * 4); const char* name = NameOf_F()((DWORD*)(c + 0x18));
+        const float* m = (float*)(places + i * 0x30); const Box* b = (Box*)(c + 0xB8);
+        Log("  %-22s table %lX flags %05lX at %.3f %.3f %.3f  box %.3f %.3f half %.3f %.3f  size %.3f %.3f", name ? name : "-", At(c, 0) - g_shift,
+            At(c, 0xFC), m[9], m[10], m[11], b->x, b->y, b->halfX, b->halfY, Float(c, 0xA0), Float(c, 0xA4));
     }
 }
 #endif
 
-static DWORD g_panel, g_panelIcon, g_hill, g_hillIcon, g_size, g_sizeIcon;
-static DWORD g_sizeDim, g_sizeDimIcon;
-static bool g_sizeDimClicked;
-static bool g_panelOff, g_panelClicked, g_hillClicked, g_sizeClicked;    // clicks are acted on later, outside the game's event code
+static DWORD g_panel, g_panelIcon, g_hill, g_hillIcon, g_size, g_sizeIcon, g_sizeDim, g_sizeDimIcon, g_copyButton, g_copyIcon;
+static bool g_panelOff, g_copy;                                         // g_panelOff: it does not work here. g_copy: copy mode is on
+static bool g_panelClicked, g_hillClicked, g_sizeClicked, g_sizeDimClicked, g_copyClicked;     // acted on later, outside the game's event code
 static void __fastcall OnClick(bool* clicked) { *clicked = true; }
 
 static bool Contains(DWORD frame, DWORD control) {
@@ -203,13 +212,19 @@ static void AddQuad(DWORD frame, DWORD* keep, DWORD icon, bool* clicked, float x
     Call(quad, 0x1A8);                                                  // builds it and measures the result
     const Box* b = (Box*)(quad + 0xB8);
     float fx = b->halfX > 0 ? w / 2 / b->halfX : 0, fy = b->halfY > 0 ? h / 2 / b->halfY : 0;
+#ifdef DEVELOPER
     Log("panel: wanted half %.3f %.3f, got %.3f %.3f", w / 2, h / 2, b->halfX, b->halfY);
+#endif
     if (fx > 0.25f && fx < 4 && fy > 0.25f && fy < 4) {                 // the game may scale it: aim for the size on screen
         Float(quad, 0xA0) *= fx; Float(quad, 0xA4) *= fy;
         Call(quad, 0x1A8);
     }
 }
-static const float HILL_X = 500, SIZE_X = 410, BUTTON_Y = 960;          // middles; the bulldozer is at 590
+static const float HILL_X = 500, SIZE_X = 410, COPY_X = 320, BUTTON_Y = 960;          // middles; the bulldozer is at 590
+static const float BUTTON_W = 62, BUTTON_H = 50;                        // as high as the undo arrow next to them, measured in a video (64 x 64 stood out)
+static void AddButton(DWORD frame, DWORD* keep, DWORD icon, bool* clicked, float x) {
+    AddQuad(frame, keep, icon, clicked, x - BUTTON_W / 2, BUTTON_Y - BUTTON_H / 2, x + BUTTON_W / 2, BUTTON_Y + BUTTON_H / 2, -0.1f);
+}
 // Flag 1 is the wish to be hidden, 4000h the result. The game's own way (768A30) only updates the result for controls that
 // were there when the interface was built (+14 set). Ours come later and would stay hidden for good, so set both and redraw.
 static void Show(DWORD control, bool show) {
@@ -223,15 +238,13 @@ static void AddPanel(DWORD frame) {
     if (!g_panelIcon) {
         SetPicture(g_sizeDimIcon = NewIcon(), 0, MakeBitmap(64, 64, 64, 64, SizeDimPixel));
         SetPicture(g_panelIcon = NewIcon(), 0, MakeBitmap(1024, 128, RIGHT - LEFT, BOTTOM - TOP, PanelPixel));
-        static const Pixel HILL[4] = { Button<HillShape, false, false>, Button<HillShape, true, false>, Button<HillShape, false, true>, Button<HillShape, true, true> };
-        static const Pixel SIZE_[4] = { Button<SizeShape, false, false>, Button<SizeShape, true, false>, Button<SizeShape, false, true>, Button<SizeShape, true, true> };
-        g_hillIcon = NewIcon(); g_sizeIcon = NewIcon();
-        for (int i = 0; i < 4; i++) { SetPicture(g_hillIcon, i, MakeBitmap(64, 64, 64, 64, HILL[i])); SetPicture(g_sizeIcon, i, MakeBitmap(64, 64, 64, 64, SIZE_[i])); }
+        g_hillIcon = ButtonIcon<HillShape>(); g_sizeIcon = ButtonIcon<SizeShape>(); g_copyIcon = ButtonIcon<CopyShape>();
     }
     AddQuad(frame, &g_panel, g_panelIcon, &g_panelClicked, LEFT, TOP, RIGHT, BOTTOM, DEPTH);
-    AddQuad(frame, &g_hill, g_hillIcon, &g_hillClicked, HILL_X - 32, BUTTON_Y - 32, HILL_X + 32, BUTTON_Y + 32, -0.1f);
-    AddQuad(frame, &g_size, g_sizeIcon, &g_sizeClicked, SIZE_X - 32, BUTTON_Y - 32, SIZE_X + 32, BUTTON_Y + 32, -0.1f);
-    AddQuad(frame, &g_sizeDim, g_sizeDimIcon, &g_sizeDimClicked, SIZE_X - 32, BUTTON_Y - 32, SIZE_X + 32, BUTTON_Y + 32, -0.1f);
+    AddButton(frame, &g_hill, g_hillIcon, &g_hillClicked, HILL_X);
+    AddButton(frame, &g_size, g_sizeIcon, &g_sizeClicked, SIZE_X);
+    AddButton(frame, &g_copyButton, g_copyIcon, &g_copyClicked, COPY_X);
+    AddButton(frame, &g_sizeDim, g_sizeDimIcon, &g_sizeDimClicked, SIZE_X);
     Show(g_sizeDim, false);
 }
 static void ShowOn(DWORD control, bool on) {                            // follows the real mode, whoever changed it

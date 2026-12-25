@@ -1,31 +1,39 @@
 // Oversize mode: which blocks may stand outside the track's own size, and fading the icons of those that may not.
 #pragma once
 #include "panel.h"
+#include <stddef.h>
 
 // Oversize. TMUnlimiter lets the cursor go up to 256 x 256 x 256 on every track. Outside the track's own size its placing
-// check (3F04EC80) only accepts blocks without an air version, which the plain game loads too. That is oversize on.
+// check (3F04EC80 in 2.0.9-rc.1) only accepts blocks without an air version, which the plain game loads too. That is oversize on.
 // Off, the cursor stays inside, and blocks that skip the size check stay inside as a whole.
 static bool g_oversize;
-struct MouseEvent { DWORD turned, moved, pad[9]; Coord old, now; DWORD pad2, dir; };   // the parts used of what 4A80A0 hands over
+struct MouseEvent {                                                     // the parts used of what 4A80A0 hands over
+    DWORD turned, moved, up, down, rotated, place, erase, pad[4];       // up, down: the height. rotated: a block was turned
+    Coord old, now;                                                     // the cursor
+    DWORD oldDir, dir;
+};
+static_assert(offsetof(MouseEvent, place) == 0x14 && offsetof(MouseEvent, now) == 0x38 && sizeof(MouseEvent) == 0x4C, "event layout");
 static DWORD Inside(DWORD value, DWORD size, DWORD block) {
     DWORD last = size > block ? size - block : 0;
     return (int)value < 0 ? 0 : min(value, last);
 }
-static bool IsKind(DWORD object, DWORD type) { return ((DWORD(__thiscall*)(DWORD, DWORD))At(At(object, 0), 0x10))(object, type) != 0; }
 static DWORD Unwrap(DWORD block) { return block && IsKind(block, 0x3F013000) ? At(block, 0x130) : block; }   // TMUnlimiter's wrapper
+static bool IsPlain(DWORD block) { return block && !IsKind(block, 0x3F014000) && !IsKind(block, 0x3F012000); }     // not one of TMUnlimiter's own kinds
 // The block info if this block may stand outside the track's own size, else 0
 static DWORD FitsOutside(DWORD block) {
     block = Unwrap(block);
-    if (!block || IsKind(block, 0x3F014000) || IsKind(block, 0x3F012000)) return 0;       // its own kinds, always checked
+    if (!IsPlain(block)) return 0;                                      // its own kinds, always checked
     return At(block, 0x7C) > 1 && At(block, 0xEC) && !At(block, 0xF4) ? block : 0;        // not terrain, ground parts, no air parts
 }
 static void KeepInside(DWORD editor, MouseEvent* e) {
-    DWORD map = At(editor, 0x20), block = FitsOutside(At(map, 0x94)), w = 1, h = 1, d = 1;
+    DWORD map = MapOf(editor), block = FitsOutside(Held(map)), w = 1, h = 1, d = 1;
     if (block) {
         bool side = (e->dir & 1) != 0;
-        w = max(1ul, At(block, side ? 0x60 : 0x58)); h = max(1ul, At(block, 0x5C)); d = max(1ul, At(block, side ? 0x58 : 0x60));
+        w = max(1ul, At(block, side ? 0x60 : 0x58));
+        h = max(1ul, At(block, 0x5C));
+        d = max(1ul, At(block, side ? 0x58 : 0x60));
     }
-    Coord c = { Inside(e->now.x, At(map, 0xA8), w), Inside(e->now.y, At(map, 0xAC), h), Inside(e->now.z, At(map, 0xB0), d) };
+    Coord c = { Inside(e->now.x, SizeX(map), w), Inside(e->now.y, SizeY(map), h), Inside(e->now.z, SizeZ(map), d) };
     if (!memcmp(&c, &e->now, sizeof c)) return;
     e->now = c;
     // Never clear `moved`: the game sets it for every mouse event, and 477A50 only sees a button go up or down with it.
@@ -34,8 +42,8 @@ static void KeepInside(DWORD editor, MouseEvent* e) {
 }
 
 static bool CursorOutside(DWORD editor) {
-    DWORD cursor = At(editor, 0xBC), map = At(editor, 0x20);
-    return cursor && (At(cursor, 0x14) >= At(map, 0xA8) || At(cursor, 0x18) >= At(map, 0xAC) || At(cursor, 0x1C) >= At(map, 0xB0));
+    DWORD cursor = At(editor, 0xBC), map = MapOf(editor);
+    return cursor && (At(cursor, 0x14) >= SizeX(map) || At(cursor, 0x18) >= SizeY(map) || At(cursor, 0x1C) >= SizeZ(map));
 }
 // Which blocks fit. The block list holds "articles": a name, an icon and the file of the block. The block itself is loaded when it
 // is first picked, and only it knows its versions. So load them all, a few milliseconds per frame, and remember the answers.
@@ -56,14 +64,17 @@ static void Learn(DWORD article) {
     DWORD block = Unwrap(BlockOf_F()(article, 0));
     Known now = { article };
     if (block) {
-        bool own = IsKind(block, 0x3F014000) || IsKind(block, 0x3F012000);
+        bool own = !IsPlain(block);
         bool real = !own && IsKind(block, BLOCK_INFO);
         if (real) { now.kind = At(block, 0x7C); now.ground = At(block, 0xEC); now.air = At(block, 0xF4); }
         if (own || real) now.fits = FitsOutside(block) ? 1 : -1;
     }
     *k = now;
 }
-static void ForgetBlocks() { memset(g_known, 0, sizeof g_known); g_todoCount = g_todoNext = 0; g_learning = false; }     // the editor was closed
+static void ForgetBlocks() {                                            // the editor was closed
+    memset(g_known, 0, sizeof g_known);
+    g_todoCount = g_todoNext = 0; g_learning = false;
+}
 // A folder has a list of entries (+1C); an entry is an article (+18) or another folder (+14)
 static void Collect(DWORD folder, int depth) {
     for (DWORD i = 0; folder && depth < 8 && i < At(folder, 0x1C); i++) {
@@ -72,7 +83,7 @@ static void Collect(DWORD folder, int depth) {
         else if (g_todoCount < 4096) g_todo[g_todoCount++] = article;
     }
 }
-#ifdef DEVELOPER                                     // the full list, to check it against a track with tools/compare_blocks.py
+#ifdef DEVELOPER                                     // the full list, to check it against a track
 static const char* Name(DWORD id) { const char* n = NameOf_F()((DWORD*)id); return n ? n : "-"; }
 static int __cdecl ByName(const void* a, const void* b) {
     DWORD x = *(DWORD*)a, y = *(DWORD*)b; int c = strcmp(Name(x + 0x18), Name(y + 0x18));
@@ -99,15 +110,21 @@ static void WriteList() {
             for (DWORD i = 0; i < g_todoCount; i++) {
                 Known* k = Lookup(g_todo[i]);
                 if (!k || !k->article || k->fits != t || i && g_todo[i] == g_todo[i - 1]) continue;
-                if (pass) fprintf(f, "  %-48s ground parts %-3lu air parts %-3lu type %lu\n", Name(g_todo[i] + 0x18), k->ground, k->air, k->kind); else count[t + 1]++;
+                if (!pass) { count[t + 1]++; continue; }
+                fprintf(f, "  %-48s ground parts %-3lu air parts %-3lu type %lu\n", Name(g_todo[i] + 0x18), k->ground, k->air, k->kind);
             }
             if (pass) fputc('\n', f);
         }
-        if (pass) { fclose(f); Log("oversize: %d blocks allowed outside, %d not, %d could not be loaded; list written to %ls", count[2], count[0], count[1], wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path); }
+        if (!pass) continue;
+        fclose(f); const wchar_t* name = wcsrchr(path, L'\\');
+        Log("oversize: %d blocks allowed outside, %d not, %d could not be loaded; list written to %ls", count[2], count[0], count[1], name ? name + 1 : path);
     }
 }
 #endif
-static DWORD FreeMemory() { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); return (DWORD)(m.ullAvailVirtual >> 20); }   // MB the game can still use
+static DWORD FreeMemory() {                                             // MB the game can still use
+    MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m);
+    return (DWORD)(m.ullAvailVirtual >> 20);
+}
 static DWORD SlotArticle(DWORD ui, DWORD k) {
     DWORD slot = At(ui, 0x38) && k < At(ui, 0x68) ? At(At(ui, 0x6C), k * 4) : 0, entry = slot ? At(slot, 0) : 0;
     return entry ? At(entry, 0x18) : 0;
@@ -198,12 +215,12 @@ static void UpdateIcons(DWORD editor, DWORD ui) {
 // The oversize button. Only Vanilla tracks need the mode: a TMUnlimiter track can be given any size, so there it is greyed and off.
 static void UpdateOversize(DWORD editor, DWORD version) {
     static DWORD last = ~0ul;
-    DWORD map = At(editor, 0x20); bool clicked = g_sizeClicked, dimClicked = g_sizeDimClicked, was = g_oversize;
+    DWORD map = MapOf(editor); bool clicked = g_sizeClicked, dimClicked = g_sizeDimClicked, was = g_oversize;
     g_sizeClicked = g_sizeDimClicked = false;
     if (version != last) { last = version; Log("track version %lu, oversize %s", version, version ? "not needed" : "available"); }
     if (version) g_oversize = false; else if (clicked) g_oversize = !g_oversize;
     if (g_oversize != was) {
-        Log("oversize %s, track %lu x %lu x %lu", g_oversize ? "on" : "off", At(map, 0xA8), At(map, 0xAC), At(map, 0xB0));
+        Log("oversize %s, track %lu x %lu x %lu", g_oversize ? "on" : "off", SizeX(map), SizeY(map), SizeZ(map));
         Sound(editor, g_oversize ? SOUND_ON : SOUND_OFF);
     } else if (version && (clicked || dimClicked)) Sound(editor, SOUND_REFUSED);
     Show(g_size, !version); Show(g_sizeDim, version != 0);
