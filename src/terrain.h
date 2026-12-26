@@ -427,7 +427,7 @@ static void Terraform(DWORD editor, DWORD zone) {
     g_editor = editor;
     g_step = "checking";
     bool begun = false;
-    __try {
+    SAFE_TRY {
         begun = g_columns.Begin(map);
         if (!begun) { Log("terraform: refused, this track's terrain cannot be handled yet"); Sound(editor, SOUND_REFUSED); return; }
         ToGround_F()(&g_tool, &s);                   // after Begin: it goes by the corrected heights
@@ -474,7 +474,7 @@ static void Terraform(DWORD editor, DWORD zone) {
         begun = false;
         DWORD changed = g_columns.End();
         Log("terraform: done, %lu columns changed", changed);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         // Leaves the game running. The game works out a rectangle completely before it places anything, so what was
         // placed so far is whole. Memory of this operation is not freed, its state is unknown.
         Log("terraform: FAILED while %s, this drag was stopped", g_step);

@@ -2,12 +2,15 @@
 // All addresses are for load address 400000 and shifted at run time.
 // docs/research.md, which the comments refer to, are working notes that are not part of the repository.
 #pragma once
+#include "compat.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <ctype.h>
+#ifdef _MSC_VER
 #pragma comment(lib, "user32.lib")
+#endif
 
 static DWORD g_shift;                                // where the game is, minus 400000
 static wchar_t g_log[MAX_PATH];

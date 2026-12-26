@@ -1,0 +1,4 @@
+LIBRARY "UnlimiterEditorPlus"
+
+EXPORTS
+    EditorPlusExport @1

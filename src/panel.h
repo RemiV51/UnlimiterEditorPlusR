@@ -98,7 +98,7 @@ static DWORD NewIcon() {
     return icon;
 }
 static void SetPicture(DWORD icon, int state, DWORD bitmap) { At(At(At(icon, 0xC0), 0x1C), state * 4) = bitmap; AddRef_F()(bitmap); }
-static DWORD MakeQuad(DWORD icon, float w, float h, void* onClick, DWORD context) {
+static DWORD MakeQuad(DWORD icon, float w, float h, DWORD onClick, DWORD context) {
     DWORD quad = QuadInit_F()(NewObject(0x178));
     SetLayout_F()(quad, LayoutInit_F()(NewObject(0xAC)));
     At(quad, 0xFC) &= ~0x200;                                           // can be clicked
@@ -106,7 +106,7 @@ static DWORD MakeQuad(DWORD icon, float w, float h, void* onClick, DWORD context
     At(quad, 0x10C) = At(quad, 0x108) = 1;                              // placed by its middle
     Float(quad, 0xA0) = w / 2; Float(quad, 0xA4) = h / 2;
     SetIcon_F()(quad + 0x110, quad, icon, 0);
-    DWORD click = ClickInit_F()(NewObject(0x24), 0, onClick);
+    DWORD click = ClickInit_F()(NewObject(0x24), 0, (void*)(uintptr_t)onClick);
     At(click, 0x20) = context;
     ((void(__thiscall*)(DWORD, DWORD, DWORD))At(At(quad, 0), 0x198))(quad, 0, click);
     AddRef_F()(quad);                                                   // ours: keeps the address from being used again
@@ -196,7 +196,11 @@ static void LogFrame(DWORD frame) {
 static DWORD g_panel, g_panelIcon, g_hill, g_hillIcon, g_size, g_sizeIcon, g_sizeDim, g_sizeDimIcon, g_copyButton, g_copyIcon;
 static bool g_panelOff, g_copy;                                         // g_panelOff: it does not work here. g_copy: copy mode is on
 static bool g_panelClicked, g_hillClicked, g_sizeClicked, g_sizeDimClicked, g_copyClicked;     // acted on later, outside the game's event code
+#ifdef MINGW_W32
+static void OnClick(bool* clicked) { *clicked = true; }
+#else
 static void __fastcall OnClick(bool* clicked) { *clicked = true; }
+#endif
 
 static bool Contains(DWORD frame, DWORD control) {
     DWORD n = At(frame, 0x144), list = At(frame, 0x148);
@@ -207,7 +211,7 @@ static bool Contains(DWORD frame, DWORD control) {
 static void AddQuad(DWORD frame, DWORD* keep, DWORD icon, bool* clicked, float x0, float y0, float x1, float y1, float z) {
     float w = (x1 - x0) * 2 / SCREEN_W, h = (y1 - y0) * 1.5f / SCREEN_H;
     if (*keep) Release_F()(*keep);
-    DWORD quad = *keep = MakeQuad(icon, w, h, OnClick, (DWORD)clicked);
+    DWORD quad = *keep = MakeQuad(icon, w, h, FUNCTION_ADDRESS(OnClick), (DWORD)clicked);
     Place(frame, quad, FrameX((x0 + x1) / 2), FrameY((y0 + y1) / 2), z);
     Call(quad, 0x1A8);                                                  // builds it and measures the result
     const Box* b = (Box*)(quad + 0xB8);

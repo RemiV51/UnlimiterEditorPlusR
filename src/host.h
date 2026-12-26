@@ -60,13 +60,13 @@ static Host ReadHost(DWORD base) {
     if (!base) return HOST_MISSING;
     if (base == known) return host;
     known = base; host = HOST_OLD; g_hostVersion[0] = 0; g_rebuild = 0;
-    __try {
+    SAFE_TRY {
         g_hostBase = base; g_hostEnd = base + ((IMAGE_NT_HEADERS*)(base + At(base, 0x3C)))->OptionalHeader.SizeOfImage;
         bool two = false;                                               // tracks of TMUnlimiter 2.0, for a version that is written differently
         Sections(false, [&](const char* p, const char* end) { two = two || Find(p, end, "SVersionBackendUnlimiter20@TMUnlimiter@@"); });
         if (ReadVersion("TMUnlimiter ", " by ") || ReadVersion("Version=\"", "\"") ? atoi(g_hostVersion) >= 2 : two) host = HOST_RIGHT;
         if (host == HOST_RIGHT) FindRebuild();
-    } __except (EXCEPTION_EXECUTE_HANDLER) { Log("TMUnlimiter could not be read"); host = HOST_OLD; }
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { Log("TMUnlimiter could not be read"); host = HOST_OLD; }
     Log("TMUnlimiter %s at %08lX to %08lX, rebuild at +%lX", g_hostVersion[0] ? g_hostVersion : "of an unknown version", base, g_hostEnd,
         g_rebuild ? g_rebuild - base : 0);
     if (host == HOST_RIGHT && strcmp(g_hostVersion, UNLIMITER_TESTED))

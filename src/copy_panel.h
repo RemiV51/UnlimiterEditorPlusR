@@ -2,7 +2,9 @@
 // like the rest of the interface (panel.h); text is drawn with a Windows font, because the game's own text controls are not used by this plugin.
 #pragma once
 #include "oversize.h"
+#ifdef _MSC_VER
 #pragma comment(lib, "gdi32.lib")
+#endif
 
 enum Tool_ { MARK, WHOLE, CLEAR, COPY, CUT, PASTE, TURN, DEL, TOOLS };
 // The tools lie exactly on the cells of the block icons, measured from the log and a screenshot (0.6.0-dev2 was 3.6 to the left).

@@ -27,7 +27,7 @@ static DWORD g_held;                                                    // the b
 // that is higher than the cursor. The caller (4A80A0) still has the input: +0 what it is (kind +C, number +10), +4 how much.
 static int Notch(MouseEvent* e) {
     static bool told;
-    __try {
+    SAFE_TRY {
         DWORD input = At((DWORD)e, 0x18C);
         if (*(DWORD*)((DWORD)e - 0x1C) != 0x4AA2ED + g_shift || !input) {
             if (!told) { told = true; Log("copy: the wheel is read from the cursor"); }
@@ -41,7 +41,7 @@ static int Notch(MouseEvent* e) {
             case 7: return At(input, 4) ? 1 : 0;                        // the game's own keys for it
             case 8: return At(input, 4) ? -1 : 0;
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return 0;
 }
 // From the mouse handler: in copy mode the editor never sees a button, so it places and erases nothing
@@ -117,7 +117,7 @@ static void SetCopy(DWORD editor, bool on, bool quiet = false) {
     if (on) g_terraform = false;
     Log("copy mode %s", on ? "on" : "off");
     if (!quiet) Sound(editor, on ? SOUND_ON : SOUND_OFF);
-    __try {
+    SAFE_TRY {
         g_copyStep = "switching";
         if (on) { BulldozerAway(editor); MakeRed(editor); return; }     // the last copy is still there
         HideStates(editor); DropRed();
@@ -125,7 +125,7 @@ static void SetCopy(DWORD editor, bool on, bool quiet = false) {
         if (g_held && !Held(map) && !At(editor, BULLDOZER)) SetHeld_F()(map, g_held);     // after the bulldozer the game does it
         if (g_held) Release_F()(g_held);
         g_held = 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Log("copy: FAILED while %s", g_copyStep);
         g_itemCount = 0; g_snapshot = g_red = g_redNode = g_held = 0;
     }
@@ -133,7 +133,7 @@ static void SetCopy(DWORD editor, bool on, bool quiet = false) {
 static void ForgetCopy() {                                              // the editor is gone, and with it the scene and the track
     ForgetClicks();
     g_copy = g_copyClicked = g_dragging = g_marked = g_blueOn = g_redOn = false; g_red = g_redNode = g_held = 0;
-    __try { DropItems(); DropSnapshot(); } __except (EXCEPTION_EXECUTE_HANDLER) { g_itemCount = 0; g_snapshot = 0; }
+    SAFE_TRY { DropItems(); DropSnapshot(); } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { g_itemCount = 0; g_snapshot = 0; }
 }
 
 // ---- The tools
@@ -288,7 +288,7 @@ static void CopyStep(DWORD editor) {
 }
 static void UpdateCopy(DWORD editor) {                                  // from the timer, between frames
     if (g_copyClicked) { g_copyClicked = false; SetCopy(editor, !g_copy && !g_copyOff); }
-    __try {
+    SAFE_TRY {
         if (g_copy) CopyStep(editor); else memset(g_toolClicked, 0, sizeof g_toolClicked);
         g_copyStep = "showing the panel";
         bool usable[TOOLS] = { true, true };
@@ -296,10 +296,10 @@ static void UpdateCopy(DWORD editor) {                                  // from 
         usable[COPY] = usable[CUT] = usable[DEL] = g_marked;
         usable[PASTE] = usable[TURN] = g_itemCount > 0;
         ShowCopyPanel(g_copy, usable, g_active);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Log("copy: FAILED while %s, copy mode is off until the game restarts", g_copyStep);
         g_copyOff = true; g_itemCount = 0; g_snapshot = 0;              // the state of the snapshot is unknown, so it is not freed
         SetCopy(editor, false);
-        __try { ShowCopyPanel(false, g_toolClicked, -1); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        SAFE_TRY { ShowCopyPanel(false, g_toolClicked, -1); } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     }
 }

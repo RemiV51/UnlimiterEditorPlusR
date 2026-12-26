@@ -82,6 +82,10 @@ When you report a problem, please add this file and your TMUnlimiter version. Th
 ## Building
 You need Visual Studio 2022, or its Build Tools, with C++. `build.bat` builds `build\UnlimiterEditorPlus.dll`.
 
+To cross-build from Linux, install a 32-bit MinGW-w64 toolchain and run `./build.sh`.
+The script uses `i686-w64-mingw32-g++` and `i686-w64-mingw32-windres` by default;
+set `CXX` or `WINDRES` to override the toolchain names.
+
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ---

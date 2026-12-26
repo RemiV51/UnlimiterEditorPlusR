@@ -23,7 +23,7 @@ static bool Matches(DWORD slot, DWORD expect) {
     if (At(slot, 0) != expect) { Log("slot %08lX holds %08lX, expected %08lX", slot, At(slot, 0), expect); return false; }
     return true;
 }
-static bool Swap(DWORD slot, void* fn) {
+static bool Swap(DWORD slot, DWORD fn) {
     slot += g_shift;
     DWORD old;
     if (!VirtualProtect((void*)slot, 4, PAGE_READWRITE, &old)) { Log("cannot write slot %08lX", slot); return false; }
@@ -32,8 +32,8 @@ static bool Swap(DWORD slot, void* fn) {
     return true;
 }
 
-static void Restore(DWORD slot, void* ours, DWORD original) {               // unless another mod came after us
-    if (At(slot + g_shift, 0) == (DWORD)ours) Swap(slot, (void*)original);
+static void Restore(DWORD slot, DWORD ours, DWORD original) {               // unless another mod came after us
+    if (At(slot + g_shift, 0) == ours) Swap(slot, original);
 }
 
 static int __fastcall PlaceStub(DWORD editor, DWORD, DWORD block) {
@@ -56,7 +56,7 @@ static void ClickBeside(DWORD ui) {
 static void PanelUpdate(DWORD editor) {
     g_uiShown = false;
     if (g_panelOff) return;
-    __try {
+    SAFE_TRY {
         DWORD ui = At(editor, 0xB8);
         if (!ui || !Readable(ui) || At(ui, 0x34) != editor) return;
         DWORD frame = At(ui, 0x84);
@@ -77,7 +77,7 @@ static void PanelUpdate(DWORD editor) {
         UpdateOversize(editor, TrackVersion(MapOf(editor)));
         UpdateIcons(editor, ui);
         if (g_panelClicked) { g_panelClicked = false; ClickBeside(ui); }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Log("panel: FAILED, switched off until the game restarts");
         g_panelOff = true; g_terraform = g_oversize = false; SetCopy(editor, false, true);     // no button left to turn it off with
     }
@@ -114,14 +114,14 @@ static void CALLBACK OnTimer(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 static void MouseStub();
-static void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
+extern "C" void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
     static bool timer, checked, off;
     if (!checked) {                                                         // all mods are loaded by now
         checked = true;
         Host host = FindHost();
         if (host != HOST_RIGHT) {
             off = true; SayOff(host);
-            Restore(CATALOG + SLOT_PLACE, PlaceStub, PlaceArea_AT + g_shift); Restore(CATALOG + SLOT_MOUSE, MouseStub, g_mouseFn);
+            Restore(CATALOG + SLOT_PLACE, FUNCTION_ADDRESS(PlaceStub), PlaceArea_AT + g_shift); Restore(CATALOG + SLOT_MOUSE, FUNCTION_ADDRESS(MouseStub), g_mouseFn);
         } else if (!g_rebuild) { g_copyOff = true; Log("copy: not available, TMUnlimiter's rebuild function was not found"); }
     }
     if (off) return;
@@ -135,6 +135,7 @@ static void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
     if (g_copy) TakeClick(editor, event);
 }
 
+#ifdef _MSC_VER
 __declspec(naked) static void MouseStub() {
     __asm { pushfd
             pushad
@@ -146,6 +147,22 @@ __declspec(naked) static void MouseStub() {
             popfd
             jmp dword ptr [g_mouseFn] }
 }
+#else
+extern "C" DWORD GetMouseFn() { return g_mouseFn; }
+__attribute__((naked)) static void MouseStub() {
+    __asm__ __volatile__(
+        "pushfl\n\t"
+        "pushal\n\t"
+        "pushl 40(%esp)\n\t"
+        "pushl %ecx\n\t"
+        "call _OnMouse\n\t"
+        "addl $8, %esp\n\t"
+        "popal\n\t"
+        "popfl\n\t"
+        "call _GetMouseFn\n\t"
+        "jmp *%eax\n\t");
+}
+#endif
 
 // Writes the place of a crash to the log. The game may also handle some of these itself.
 static LONG CALLBACK OnException(EXCEPTION_POINTERS* x) {
@@ -170,7 +187,9 @@ static LONG CALLBACK OnException(EXCEPTION_POINTERS* x) {
 
 // TMLoader injects DLLs through an import of export number 1 (as Microsoft Detours does).
 // Without this export Windows refuses to start the game. TMUnlimiter also exports exactly one function, as number 1.
+#ifdef _MSC_VER
 #pragma comment(linker, "/EXPORT:EditorPlusExport=_EditorPlusExport,@1")
+#endif
 // Nothing calls it in the game. The load test does, in place of a click on the Terraform button.
 extern "C" void __cdecl EditorPlusExport() { g_hillClicked = true; }
 
@@ -194,7 +213,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (ok && !CopyGameMatches()) g_copyOff = true;
     if (!ok || !BuildTable()) { Log("game does not match, doing nothing"); return TRUE; }
     AddVectoredExceptionHandler(0, OnException);
-    ok = Swap(CATALOG + SLOT_PLACE, PlaceStub) && Swap(CATALOG + SLOT_MOUSE, MouseStub);
+    ok = Swap(CATALOG + SLOT_PLACE, FUNCTION_ADDRESS(PlaceStub)) && Swap(CATALOG + SLOT_MOUSE, FUNCTION_ADDRESS(MouseStub));
     Log(!ok ? "only partly active" : host == HOST_RIGHT ? "ready" : "TMUnlimiter is not loaded yet, looking again when the editor opens");
     return TRUE;
 }
