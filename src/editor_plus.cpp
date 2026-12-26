@@ -8,6 +8,11 @@
 static const DWORD CATALOG = 0xB38734;                // method table of the block editor
 static const DWORD SLOT_MOUSE = 0xA8, SLOT_PLACE = 0x104, MOUSE_FN = 0x477A50;
 static DWORD g_mouseFn;
+#ifdef MINGW_W32
+extern "C" {
+DWORD g_mouseFnAsm = 0;
+}
+#endif
 
 // Editor Plus needs TMUnlimiter 2.0 or newer. With an older one, or without it, nothing in the game is changed.
 #define UNLIMITER L"TMUnlimiter.dll"
@@ -148,7 +153,6 @@ __declspec(naked) static void MouseStub() {
             jmp dword ptr [g_mouseFn] }
 }
 #else
-extern "C" DWORD GetMouseFn() { return g_mouseFn; }
 __attribute__((naked)) static void MouseStub() {
     __asm__ __volatile__(
         "pushfl\n\t"
@@ -159,8 +163,7 @@ __attribute__((naked)) static void MouseStub() {
         "addl $8, %esp\n\t"
         "popal\n\t"
         "popfl\n\t"
-        "call _GetMouseFn\n\t"
-        "jmp *%eax\n\t");
+        "jmp *_g_mouseFnAsm\n\t");
 }
 #endif
 
@@ -202,6 +205,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (FILE* f = _wfopen(g_log, L"w")) fclose(f);                          // only the last start is of interest
     g_shift = (DWORD)GetModuleHandleW(NULL) - 0x400000;
     g_mouseFn = MOUSE_FN + g_shift;
+#ifdef MINGW_W32
+    g_mouseFnAsm = g_mouseFn;
+#endif
     Log("Editor Plus " EDITOR_PLUS_VERSION " for TMUnlimiter 2.0 and newer, tested with " UNLIMITER_TESTED ", exe=%p unlimiter=%p",
         GetModuleHandleW(NULL), GetModuleHandleW(UNLIMITER));
     Host host = FindHost();

@@ -196,11 +196,7 @@ static void LogFrame(DWORD frame) {
 static DWORD g_panel, g_panelIcon, g_hill, g_hillIcon, g_size, g_sizeIcon, g_sizeDim, g_sizeDimIcon, g_copyButton, g_copyIcon;
 static bool g_panelOff, g_copy;                                         // g_panelOff: it does not work here. g_copy: copy mode is on
 static bool g_panelClicked, g_hillClicked, g_sizeClicked, g_sizeDimClicked, g_copyClicked;     // acted on later, outside the game's event code
-#ifdef MINGW_W32
-static void OnClick(bool* clicked) { *clicked = true; }
-#else
 static void __fastcall OnClick(bool* clicked) { *clicked = true; }
-#endif
 
 static bool Contains(DWORD frame, DWORD control) {
     DWORD n = At(frame, 0x144), list = At(frame, 0x148);
