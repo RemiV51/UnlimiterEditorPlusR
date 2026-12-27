@@ -7,6 +7,5 @@ dist/
 __pycache__/
 
 # only for development: notes, pictures, tests and scripts
-/docs/
 /images/
 /tools/

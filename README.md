@@ -88,6 +88,8 @@ To cross-build from Linux, install a 32-bit MinGW-w64 toolchain and run `./build
 The script uses `i686-w64-mingw32-g++` and `i686-w64-mingw32-windres` by default;
 set `CXX` or `WINDRES` to override the toolchain names.
 
+For a technical overview of the implementation, see [Architecture](docs/ARCHITECTURE.md).
+
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ---
