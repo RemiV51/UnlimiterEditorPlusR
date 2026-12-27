@@ -8,10 +8,11 @@ enum Host { HOST_MISSING, HOST_OLD, HOST_RIGHT };
 static DWORD g_hostBase, g_hostEnd;
 static char g_hostVersion[40];                                          // as TMUnlimiter shows it, or empty
 static DWORD g_rebuild;                                                 // see FindRebuild; 0 = not found
-static bool InHost(DWORD a, DWORD size = 4) { return a >= g_hostBase && a < g_hostEnd && size <= g_hostEnd - a; }
+static bool InHost(DWORD a, DWORD size = 4) { TRACE("address=0x%08lX, size=%lu", a, size); return a >= g_hostBase && a < g_hostEnd && size <= g_hostEnd - a; }
 
 // Calls use(start, end) for every section with or without code
 template <class F> static void Sections(bool code, F use) {
+    TRACE("code=%d, callback=<callable>", code);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(g_hostBase + At(g_hostBase, 0x3C));
     IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
     for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
@@ -21,12 +22,14 @@ template <class F> static void Sections(bool code, F use) {
     }
 }
 static const char* Find(const char* p, const char* end, const char* text) {
+    TRACE("start=%p, end=%p, text=\"%s\"", p, end, text);
     size_t n = strlen(text);
     for (; (size_t)(end - p) >= n && (p = (const char*)memchr(p, text[0], end - p - n + 1)) != NULL; p++) if (!memcmp(p, text, n)) return p;
     return NULL;
 }
 // The version stands between `before` and `after`: "TMUnlimiter 2.0.9-rc.1 by Tomek0055"
 static bool ReadVersion(const char* before, const char* after) {
+    TRACE("before=\"%s\", after=\"%s\"", before, after);
     Sections(false, [&](const char* p, const char* end) {
         for (; !g_hostVersion[0] && (p = Find(p, end, before)) != NULL; p++) {
             const char* v = p + strlen(before); int n = 0;
@@ -40,6 +43,7 @@ static bool ReadVersion(const char* before, const char* after) {
 // TMUnlimiter's function that puts a block from a saved copy into the track. Undo uses it at three places in the game, each through
 // push esi / push edi / call it / add esp,8 / jmp [..]. No other function has three of these.
 static void FindRebuild() {
+    TRACE("");
     DWORD to[32]; int count[32], n = 0;
     Sections(true, [&](const char* start, const char* end) {
         for (const BYTE* p = (const BYTE*)start; p + 16 <= (const BYTE*)end; p++) {
@@ -56,6 +60,7 @@ static void FindRebuild() {
     if (found != 1) g_rebuild = 0;
 }
 static Host ReadHost(DWORD base) {
+    TRACE("base=0x%08lX", base);
     static DWORD known; static Host host;
     if (!base) return HOST_MISSING;
     if (base == known) return host;
@@ -76,20 +81,23 @@ static Host ReadHost(DWORD base) {
 
 // The name of TMUnlimiter's class an object belongs to, from the information the compiler puts before each method table
 static bool IsHostClass(DWORD object, const char* name) {
+    TRACE("object=0x%08lX, class=\"%s\"", object, name);
     DWORD table = object ? At(object, 0) : 0, info = InHost(table - 4) ? At(table - 4, 0) : 0, type = InHost(info, 16) ? At(info, 12) : 0;
     char full[80]; int n = _snprintf(full, sizeof full, ".?AV%s@TMUnlimiter@@", name);
     return n > 0 && n < (int)sizeof full && InHost(type, 8 + n + 1) && !memcmp((void*)(type + 8), full, n + 1);
 }
-static bool IsKind(DWORD object, DWORD type) { return ((DWORD(__thiscall*)(DWORD, DWORD))At(At(object, 0), 0x10))(object, type) != 0; }
+static bool IsKind(DWORD object, DWORD type) { TRACE("object=0x%08lX, type=0x%08lX", object, type); return ((DWORD(__thiscall*)(DWORD, DWORD))At(At(object, 0), 0x10))(object, type) != 0; }
 // What TMUnlimiter attached to an object of the game, by class. The list is the game's own.
 static DWORD Attached(DWORD object, DWORD type) {
+    TRACE("object=0x%08lX, type=0x%08lX", object, type);
     DWORD list = At(object, 0x0C);
     for (DWORD i = 0; list && i < At(list, 0); i++) { DWORD o = At(At(list, 4), i * 4); if (o && IsKind(o, type)) return o; }
     return 0;
 }
-static DWORD ExtraOf(DWORD block) { return Attached(block, 0x3F019000); }                   // rotation, scale, groups; or 0
+static DWORD ExtraOf(DWORD block) { TRACE("block=0x%08lX", block); return Attached(block, 0x3F019000); }                   // rotation, scale, groups; or 0
 // The "Current track version" of TMUnlimiter's settings: 0 Vanilla, 1 to 6 older TMUnlimiter versions, 7 TMUnlimiter 2.0
 static DWORD TrackVersion(DWORD map) {
+    TRACE("map=0x%08lX", map);
     static const DWORD UNKNOWN_VERSION = 99;
     DWORD data = Attached(map, 0x3F001000), rules = data ? At(data, 0x1C) : 0;
     if (!data) return 0;

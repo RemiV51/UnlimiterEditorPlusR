@@ -16,19 +16,22 @@ DWORD g_mouseFnAsm = 0;
 
 // Editor Plus needs TMUnlimiter 2.0 or newer. With an older one, or without it, nothing in the game is changed.
 #define UNLIMITER L"TMUnlimiter.dll"
-static Host FindHost() { return ReadHost((DWORD)GetModuleHandleW(UNLIMITER)); }
+static Host FindHost() { TRACE(""); return ReadHost((DWORD)GetModuleHandleW(UNLIMITER)); }
 static void SayOff(Host host) {
+    TRACE("host=%d", host);
     if (host == HOST_MISSING) Log("SWITCHED OFF: TMUnlimiter is not loaded. Editor Plus needs TMUnlimiter 2.0 or newer.");
     else Log("SWITCHED OFF: TMUnlimiter %s is too old. Editor Plus needs TMUnlimiter 2.0 or newer.", g_hostVersion);
 }
 
 static bool Matches(DWORD slot, DWORD expect) {
+    TRACE("slot=0x%08lX, expect=0x%08lX", slot, expect);
     slot += g_shift; expect += g_shift;
     if (!Readable(slot)) { Log("slot %08lX not readable", slot); return false; }
     if (At(slot, 0) != expect) { Log("slot %08lX holds %08lX, expected %08lX", slot, At(slot, 0), expect); return false; }
     return true;
 }
 static bool Swap(DWORD slot, DWORD fn) {
+    TRACE("slot=0x%08lX, fn=0x%08lX", slot, fn);
     slot += g_shift;
     DWORD old;
     if (!VirtualProtect((void*)slot, 4, PAGE_READWRITE, &old)) { Log("cannot write slot %08lX", slot); return false; }
@@ -38,10 +41,12 @@ static bool Swap(DWORD slot, DWORD fn) {
 }
 
 static void Restore(DWORD slot, DWORD ours, DWORD original) {               // unless another mod came after us
+    TRACE("slot=0x%08lX, ours=0x%08lX, original=0x%08lX", slot, ours, original);
     if (At(slot + g_shift, 0) == ours) Swap(slot, original);
 }
 
-static int __fastcall PlaceStub(DWORD editor, DWORD, DWORD block) {
+static int __fastcall PlaceStub(DWORD editor, DWORD unused, DWORD block) {
+    TRACE("editor=0x%08lX, unused=0x%08lX, block=0x%08lX", editor, unused, block);
     if (g_terraform && block) {
         DWORD zone = ZoneOf(Collection(MapOf(editor)), block);
         if (zone) { Terraform(editor, zone); return 1; }
@@ -51,6 +56,7 @@ static int __fastcall PlaceStub(DWORD editor, DWORD, DWORD block) {
 
 // The panel was clicked beside the icons: selects the block of that cell
 static void ClickBeside(DWORD ui) {
+    TRACE("ui=0x%08lX", ui);
     HWND w = GetForegroundWindow(); POINT p; RECT r;
     if (!GetCursorPos(&p) || !ScreenToClient(w, &p) || !GetClientRect(w, &r) || !r.right || !r.bottom) return;
     int k = CellAt(p.x * SCREEN_W / r.right, p.y * SCREEN_H / r.bottom);
@@ -59,6 +65,7 @@ static void ClickBeside(DWORD ui) {
 
 // Called between frames. `editor` was checked by the caller.
 static void PanelUpdate(DWORD editor) {
+    TRACE("editor=0x%08lX", editor);
     g_uiShown = false;
     if (g_panelOff) return;
     SAFE_TRY {
@@ -92,6 +99,7 @@ static DWORD g_seen, g_seenTable;                    // the block editor and its
 
 // Runs from a timer, which the game's message loop calls in the same thread, and from the mouse handler
 static void Poll() {
+    TRACE("");
     if (!g_seen) { g_hillClicked = false; return; }
     if (!Readable(g_seen) || At(g_seen, 0) != g_seenTable) {                // the editor was closed
         g_seen = 0; g_hillClicked = g_sizeClicked = g_panelClicked = false;
@@ -107,7 +115,8 @@ static void Poll() {
         Sound(g_seen, g_terraform ? SOUND_ON : SOUND_OFF);
     }
 }
-static void CALLBACK OnTimer(HWND, UINT, UINT_PTR, DWORD) {
+static void CALLBACK OnTimer(HWND window, UINT message, UINT_PTR timerId, DWORD time) {
+    TRACE("window=%p, message=%u, timerId=%llu, time=%lu", window, message, (unsigned long long)timerId, time);
     static bool busy;                                                       // loading a block may handle messages
     if (busy) return;
     busy = true;
@@ -120,6 +129,7 @@ static void CALLBACK OnTimer(HWND, UINT, UINT_PTR, DWORD) {
 
 static void MouseStub();
 extern "C" void __cdecl OnMouse(DWORD editor, MouseEvent* event) {
+    TRACE("editor=0x%08lX, event=%p", editor, event);
     static bool timer, checked, off;
     if (!checked) {                                                         // all mods are loaded by now
         checked = true;
@@ -169,6 +179,7 @@ __attribute__((naked)) static void MouseStub() {
 
 // Writes the place of a crash to the log. The game may also handle some of these itself.
 static LONG CALLBACK OnException(EXCEPTION_POINTERS* x) {
+    TRACE("exception=%p", x);
     static LONG count;
     if (x->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&count) > 5) return EXCEPTION_CONTINUE_SEARCH;
     DWORD at = (DWORD)x->ExceptionRecord->ExceptionAddress, sp = x->ContextRecord->Esp, lo = 0x400000 + g_shift;
@@ -194,15 +205,17 @@ static LONG CALLBACK OnException(EXCEPTION_POINTERS* x) {
 #pragma comment(linker, "/EXPORT:EditorPlusExport=_EditorPlusExport,@1")
 #endif
 // Nothing calls it in the game. The load test does, in place of a click on the Terraform button.
-extern "C" void __cdecl EditorPlusExport() { g_hillClicked = true; }
+extern "C" void __cdecl EditorPlusExport() { TRACE(""); g_hillClicked = true; }
 
-BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
+    TRACE("instance=%p, reason=%lu, reserved=%p", inst, reason, reserved);
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(inst);
     DWORD n = GetModuleFileNameW(inst, g_log, MAX_PATH);
     if (!n || n >= MAX_PATH - 4) return TRUE;
     wcscpy(wcsrchr(g_log, L'.'), L".log");
     if (FILE* f = _wfopen(g_log, L"w")) fclose(f);                          // only the last start is of interest
+    LoadDebugSetting();
     g_shift = (DWORD)GetModuleHandleW(NULL) - 0x400000;
     g_mouseFn = MOUSE_FN + g_shift;
 #ifdef MINGW_W32

@@ -14,18 +14,22 @@ struct MouseEvent {                                                     // the p
 };
 static_assert(offsetof(MouseEvent, place) == 0x14 && offsetof(MouseEvent, now) == 0x38 && sizeof(MouseEvent) == 0x4C, "event layout");
 static DWORD Inside(DWORD value, DWORD size, DWORD block) {
+    TRACE("value=%lu, size=%lu, block=%lu", value, size, block);
     DWORD last = size > block ? size - block : 0;
     return (int)value < 0 ? 0 : min(value, last);
 }
-static DWORD Unwrap(DWORD block) { return block && IsKind(block, 0x3F013000) ? At(block, 0x130) : block; }   // TMUnlimiter's wrapper
-static bool IsPlain(DWORD block) { return block && !IsKind(block, 0x3F014000) && !IsKind(block, 0x3F012000); }     // not one of TMUnlimiter's own kinds
+static DWORD Unwrap(DWORD block) { TRACE("block=0x%08lX", block); return block && IsKind(block, 0x3F013000) ? At(block, 0x130) : block; }   // TMUnlimiter's wrapper
+static bool IsPlain(DWORD block) { TRACE("block=0x%08lX", block); return block && !IsKind(block, 0x3F014000) && !IsKind(block, 0x3F012000); }     // not one of TMUnlimiter's own kinds
 // The block info if this block may stand outside the track's own size, else 0
 static DWORD FitsOutside(DWORD block) {
+    TRACE("block=0x%08lX", block);
     block = Unwrap(block);
     if (!IsPlain(block)) return 0;                                      // its own kinds, always checked
     return At(block, 0x7C) > 1 && At(block, 0xEC) && !At(block, 0xF4) ? block : 0;        // not terrain, ground parts, no air parts
 }
 static void KeepInside(DWORD editor, MouseEvent* e) {
+    TRACE("editor=0x%08lX, event=%p, old=(%lu,%lu,%lu), now=(%lu,%lu,%lu), direction=%lu",
+        editor, e, e->old.x, e->old.y, e->old.z, e->now.x, e->now.y, e->now.z, e->dir);
     DWORD map = MapOf(editor), block = FitsOutside(Held(map)), w = 1, h = 1, d = 1;
     if (block) {
         bool side = (e->dir & 1) != 0;
@@ -42,6 +46,7 @@ static void KeepInside(DWORD editor, MouseEvent* e) {
 }
 
 static bool CursorOutside(DWORD editor) {
+    TRACE("editor=0x%08lX", editor);
     DWORD cursor = At(editor, 0xBC), map = MapOf(editor);
     return cursor && (At(cursor, 0x14) >= SizeX(map) || At(cursor, 0x18) >= SizeY(map) || At(cursor, 0x1C) >= SizeZ(map));
 }
@@ -52,13 +57,15 @@ static Known g_known[8192];                                             // looke
 static DWORD g_todo[4096], g_todoCount, g_todoNext;
 static bool g_learning;
 static Known* Lookup(DWORD article) {                                   // its place, or the free place for it
+    TRACE("article=0x%08lX", article);
     DWORD i = article >> 4 & 8191;
     for (int n = 0; n < 8192; n++, i = i + 1 & 8191) if (!g_known[i].article || g_known[i].article == article) return &g_known[i];
     return NULL;
 }
-static int Fits(DWORD article) { Known* k = Lookup(article); return k && k->article ? k->fits : 0; }
+static int Fits(DWORD article) { TRACE("article=0x%08lX", article); Known* k = Lookup(article); return k && k->article ? k->fits : 0; }
 static const DWORD BLOCK_INFO = 0x304E000;                               // CGameCtnBlockInfo, the class of every block
 static void Learn(DWORD article) {
+    TRACE("article=0x%08lX", article);
     Known* k = Lookup(article);
     if (!k || k->article) return;
     DWORD block = Unwrap(BlockOf_F()(article, 0));
@@ -72,11 +79,13 @@ static void Learn(DWORD article) {
     *k = now;
 }
 static void ForgetBlocks() {                                            // the editor was closed
+    TRACE("");
     memset(g_known, 0, sizeof g_known);
     g_todoCount = g_todoNext = 0; g_learning = false;
 }
 // A folder has a list of entries (+1C); an entry is an article (+18) or another folder (+14)
 static void Collect(DWORD folder, int depth) {
+    TRACE("folder=0x%08lX, depth=%d", folder, depth);
     for (DWORD i = 0; folder && depth < 8 && i < At(folder, 0x1C); i++) {
         DWORD entry = At(At(folder, 0x20), i * 4), article = entry ? At(entry, 0x18) : 0;
         if (!article) { if (entry) Collect(At(entry, 0x14), depth + 1); }
@@ -84,13 +93,15 @@ static void Collect(DWORD folder, int depth) {
     }
 }
 #ifdef DEVELOPER                                     // the full list, to check it against a track
-static const char* Name(DWORD id) { const char* n = NameOf_F()((DWORD*)id); return n ? n : "-"; }
+static const char* Name(DWORD id) { TRACE("id=0x%08lX", id); const char* n = NameOf_F()((DWORD*)id); return n ? n : "-"; }
 static int __cdecl ByName(const void* a, const void* b) {
+    TRACE("left=%p, right=%p", a, b);
     DWORD x = *(DWORD*)a, y = *(DWORD*)b; int c = strcmp(Name(x + 0x18), Name(y + 0x18));
     return c ? c : (x > y) - (x < y);                                   // the same block twice ends up side by side
 }
 // All answers, in a text file next to the log, one for each environment
 static void WriteList() {
+    TRACE("");
     if (!g_todoCount) return;
     static const char* const TITLE[3] = { "Could not be loaded, never faded", "Allowed outside the normal area (ground version only)", "Not allowed outside, faded there" };
     qsort(g_todo, g_todoCount, 4, ByName);
@@ -122,14 +133,17 @@ static void WriteList() {
 }
 #endif
 static DWORD FreeMemory() {                                             // MB the game can still use
+    TRACE("");
     MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m);
     return (DWORD)(m.ullAvailVirtual >> 20);
 }
 static DWORD SlotArticle(DWORD ui, DWORD k) {
+    TRACE("ui=0x%08lX, slotIndex=%lu", ui, k);
     DWORD slot = At(ui, 0x38) && k < At(ui, 0x68) ? At(At(ui, 0x6C), k * 4) : 0, entry = slot ? At(slot, 0) : 0;
     return entry ? At(entry, 0x18) : 0;
 }
 static void LearnSome(DWORD ui, bool start) {                           // called every frame while oversize is on
+    TRACE("ui=0x%08lX, start=%d", ui, start);
     static DWORD ticks, spent, before;
     if (start) {
         g_todoCount = g_todoNext = 0; g_learning = true; spent = 0; ticks = GetTickCount(); before = FreeMemory();
@@ -155,6 +169,7 @@ static void LearnSome(DWORD ui, bool start) {                           // calle
 
 // 1: something in the folder fits outside, -1: nothing does, 0: not known yet
 static int FolderFits(DWORD folder, int depth) {
+    TRACE("folder=0x%08lX, depth=%d", folder, depth);
     int all = -1;
     for (DWORD i = 0; folder && depth < 8 && i < At(folder, 0x1C); i++) {
         DWORD entry = At(At(folder, 0x20), i * 4), article = entry ? At(entry, 0x18) : 0;
@@ -166,6 +181,7 @@ static int FolderFits(DWORD folder, int depth) {
 }
 // Slot k holds a block that does not fit outside, or a folder without a single one that does
 static bool WrongSlot(DWORD ui, DWORD k) {
+    TRACE("ui=0x%08lX, slotIndex=%lu", ui, k);
     DWORD slot = k < At(ui, 0x68) ? At(At(ui, 0x6C), k * 4) : 0, entry = slot ? At(slot, 0) : 0;
     if (!entry) return false;                                           // empty
     if (!At(ui, 0x38)) {                                                // the top level: the slot only knows the folder's first entry
@@ -179,12 +195,14 @@ static bool WrongSlot(DWORD ui, DWORD k) {
 // whenever the page changes, so this looks at the real one each time. Folders show the icon of a block too.
 static const float FADED = 0.4f;
 static DWORD IconMaterial(DWORD ui, DWORD k) {
+    TRACE("ui=0x%08lX, slotIndex=%lu", ui, k);
     DWORD slot = k < At(ui, 0x68) ? At(At(ui, 0x6C), k * 4) : 0, control = slot ? At(slot, 8) : 0, icon = control ? At(control, 0x158) : 0;
     if (!icon || At(icon, 0) != 0xB5DBBC + g_shift || !At(icon, 0x18)) return 0;
     DWORD material = At(At(icon, 0x1C), 0);                             // picture 0; there is only one more, for disabled
     return material && At(material, 0) == 0xBAF1BC + g_shift ? material : 0;
 }
 static bool SetFade(DWORD ui, DWORD k, bool faded) {
+    TRACE("ui=0x%08lX, slotIndex=%lu, faded=%d", ui, k, faded);
     DWORD material = IconMaterial(ui, k); float want = faded ? FADED : 1.f;
     if (!material) return false;
     if (Float(material, 0x50) == want) return true;
@@ -194,6 +212,7 @@ static bool SetFade(DWORD ui, DWORD k, bool faded) {
     return true;
 }
 static void UpdateIcons(DWORD editor, DWORD ui) {
+    TRACE("editor=0x%08lX, ui=0x%08lX", editor, ui);
     static int was = -1; static bool on;
     if (g_oversize) LearnSome(ui, !on);
     on = g_oversize;
@@ -214,6 +233,7 @@ static void UpdateIcons(DWORD editor, DWORD ui) {
 
 // The oversize button. Only Vanilla tracks need the mode: a TMUnlimiter track can be given any size, so there it is greyed and off.
 static void UpdateOversize(DWORD editor, DWORD version) {
+    TRACE("editor=0x%08lX, trackVersion=%lu", editor, version);
     static DWORD last = ~0ul;
     DWORD map = MapOf(editor); bool clicked = g_sizeClicked, dimClicked = g_sizeDimClicked, was = g_oversize;
     g_sizeClicked = g_sizeDimClicked = false;

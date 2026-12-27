@@ -5,22 +5,26 @@
 
 // TMUnlimiter's own function, looked up in host.h. It takes the block's place and direction from the saved block, and moves its extra
 // data out of it, so a loaded snapshot is good for one paste.
-static void Rebuild(DWORD editor, DWORD saved) { ((void(__cdecl*)(DWORD, DWORD))g_rebuild)(editor, saved); }
+static void Rebuild(DWORD editor, DWORD saved) { TRACE("editor=0x%08lX, savedBlock=0x%08lX", editor, saved); ((void(__cdecl*)(DWORD, DWORD))g_rebuild)(editor, saved); }
 static void RemoveSaved(DWORD editor, DWORD block) {                    // like undo
+    TRACE("editor=0x%08lX, block=0x%08lX", editor, block);
     ((int(__thiscall*)(DWORD, DWORD, DWORD, DWORD))At(At(editor, 0), SLOT_REMOVE))(editor, block, 0, 0);
 }
 static bool MayPlace(DWORD editor, DWORD info, Coord c, DWORD dir) {
+    TRACE("editor=0x%08lX, blockInfo=0x%08lX, position=(%lu,%lu,%lu), direction=%lu", editor, info, c.x, c.y, c.z, dir);
     Text err = NoText();
     int ok = ((int(__thiscall*)(DWORD, DWORD, Coord, DWORD, Text*))At(At(editor, 0), 0xE8))(editor, info, c, dir, &err);
     FreeText_F()(&err);
     return ok != 0;
 }
 static void SetColumn(DWORD map, Coord c, DWORD info) {                 // undo writes these two itself as well (4A2996)
+    TRACE("map=0x%08lX, position=(%lu,%lu,%lu), blockInfo=0x%08lX", map, c.x, c.y, c.z, info);
     DWORD zone = ZoneOfBlock_F()(Collection(map), info), i = c.x * SizeZ(map) + c.z;
     if (!zone || c.x >= SizeX(map) || c.z >= SizeZ(map)) return;
     At(At(map, 0x40), i * 4) = *TopTerrain_F()(map, At(zone, 0x14)); *(BYTE*)(At(map, 0x48) + i) = (BYTE)c.y;
 }
 static void Finish(DWORD editor) {                                      // the end of a normal placing: show, undo step, "changed"
+    TRACE("editor=0x%08lX", editor);
     g_copyStep = "finishing";
     Call(OwnerOf(editor), 0x98); UndoStep_F()(OwnerOf(editor)); Call(editor, 0xB4);
 }
@@ -29,8 +33,9 @@ static void Finish(DWORD editor) {                                      // the e
 enum { NOTHING, WILL, SKIPPED };
 static BYTE g_state[MAP_MAX][MAP_MAX], g_cells[MAP_MAX][MAP_MAX][STOREYS];
 static Tile g_cellsMin, g_cellsMax;                                     // the part of g_cells in use
-static void ClearCells() { memset(g_cells, 0, sizeof g_cells); g_cellsMin = Tile{ 999, 999, 999 }; g_cellsMax = Tile{ -1, -1, -1 }; }
+static void ClearCells() { TRACE(""); memset(g_cells, 0, sizeof g_cells); g_cellsMin = Tile{ 999, 999, 999 }; g_cellsMax = Tile{ -1, -1, -1 }; }
 static void SetCell(int x, int y, int z, BYTE state) {
+    TRACE("x=%d, y=%d, z=%d, state=%u", x, y, z, (unsigned)state);
     if (!OnGrid(x, z)) return;
     y = max(0, min(y, STOREYS - 1)); if (g_cells[x][z][y] != SKIPPED) g_cells[x][z][y] = state;
     g_cellsMin = Tile{ min(g_cellsMin.x, x), min(g_cellsMin.z, z), min(g_cellsMin.y, y) };
@@ -39,6 +44,7 @@ static void SetCell(int x, int y, int z, BYTE state) {
 
 static unsigned __int64 g_taken[MAP_MAX][MAP_MAX];                      // one bit for each storey with a block in it
 static void ReadTaken(DWORD map) {
+    TRACE("map=0x%08lX", map);
     static Tile t[BLOCK_TILES];
     memset(g_taken, 0, sizeof g_taken); ReadGround(map, map);
     EachBlock(map, [&](DWORD b, DWORD) {
@@ -50,6 +56,7 @@ static void ReadTaken(DWORD map) {
 // A block on the ground has another version than one in the air. The game decides which one belongs somewhere, as for a normal block.
 enum { AIR, GROUND, AS_IT_WAS, NO_VERSION };                            // NO_VERSION: in the air, but it only has one for the ground
 static BYTE VersionAt(DWORD map, const Item& it, Coord c, DWORD dir) {
+    TRACE("map=0x%08lX, item=%p, position=(%lu,%lu,%lu), direction=%lu", map, &it, c.x, c.y, c.z, dir);
     DWORD real = Unwrap(it.info);
     if (!IsPlain(real)) return AS_IT_WAS;
     if (OnGround_F()(map, real, c, dir)) return GROUND;
@@ -62,6 +69,7 @@ static int g_skipBlocks, g_halfBlocks;                                  // block
 static bool g_other[MAP_MAX][MAP_MAX], g_carried[MAP_MAX][MAP_MAX];     // columns that do not get all of their terrain, and those that get some
 
 static void PlanTerrain(DWORD map, Tile at, int i) {                    // never through a block, never outside
+    TRACE("map=0x%08lX, pasteOrigin=(%d,%d,%d), itemIndex=%d", map, at.x, at.z, at.y, i);
     const Item& it = g_items[i]; Tile t = TurnedCorner(it, g_turn);
     const int x = at.x + t.x, z = at.z + t.z, y = it.y + g_lift;
     g_itemOk[i] = g_itemAdds[i] = false;
@@ -82,6 +90,7 @@ static void PlanTerrain(DWORD map, Tile at, int i) {                    // never
     SetCell(x, y + 1, z, state);
 }
 static void PlanBlock(DWORD map, Tile at, int i, bool oversize) {
+    TRACE("map=0x%08lX, pasteOrigin=(%d,%d,%d), itemIndex=%d, oversize=%d", map, at.x, at.z, at.y, i, oversize);
     const Item& it = g_items[i]; Tile corner = TurnedCorner(it, g_turn);
     const int sizeX = SizeX(map), sizeY = SizeY(map), sizeZ = SizeZ(map);
     bool beyond = false, whole = it.tiles > 0, part = false;            // beyond: outside the normal area, where nothing counts as ground
@@ -110,6 +119,7 @@ static void PlanBlock(DWORD map, Tile at, int i, bool oversize) {
     }
 }
 static int Plan(DWORD map, Tile at, bool oversize) {                    // returns the number of skipped columns. After ReadTaken.
+    TRACE("map=0x%08lX, pasteOrigin=(%d,%d,%d), oversize=%d", map, at.x, at.z, at.y, oversize);
     memset(g_state, 0, sizeof g_state); memset(g_other, 0, sizeof g_other); memset(g_carried, 0, sizeof g_carried);
     ClearCells(); g_skipBlocks = g_halfBlocks = 0;
     for (int i = 0; i < g_itemCount; i++) if (g_items[i].terrain) PlanTerrain(map, at, i);
@@ -120,6 +130,7 @@ static int Plan(DWORD map, Tile at, bool oversize) {                    // retur
 }
 // The copy stays inside as a whole, except with oversize on. What was outside before does not count: it would push the rest away from its place.
 static Tile PasteCorner(Coord middle, int sizeX, int sizeZ, bool oversize) {
+    TRACE("middle=(%lu,%lu,%lu), mapSize=%lux%lu, oversize=%d", middle.x, middle.y, middle.z, sizeX, sizeZ, oversize);
     int w = g_turn & 1 ? g_clipD : g_clipW, d = g_turn & 1 ? g_clipW : g_clipD, mx = oversize ? MAP_MAX : sizeX, mz = oversize ? MAP_MAX : sizeZ;
     Tile a = { 0, 0 }, b = { w - 1, d - 1 };
     if (!oversize && g_insideW > 0 && g_insideD > 0) { a = Turned(a, g_turn); b = Turned(Tile{ g_insideW - 1, g_insideD - 1 }, g_turn); }
@@ -130,6 +141,7 @@ static Tile PasteCorner(Coord middle, int sizeX, int sizeZ, bool oversize) {
 // ---- Paste
 struct Pasted { int terrain, raised, wrong, blocks, refused; };          // wrong: the game shows another piece than was placed
 static void PlaceBlock(DWORD editor, int i, DWORD b, Pasted* did) {
+    TRACE("editor=0x%08lX, itemIndex=%d, block=0x%08lX, result=%p", editor, i, b, did);
     g_copyStep = "placing a block";
     if (g_itemVersion[i] != AS_IT_WAS) {                                // ANY_VARIANT lets the game choose, the air version may have fewer.
         DWORD flag = g_itemVersion[i] == GROUND ? GROUND_VERSION : 0;   // Without an air version the game shows the one for the ground, so the variant stays.
@@ -144,6 +156,7 @@ static void PlaceBlock(DWORD editor, int i, DWORD b, Pasted* did) {
     Rebuild(editor, b); did->blocks++;
 }
 static void PlacePiece(DWORD editor, int i, DWORD b, Pasted* did) {
+    TRACE("editor=0x%08lX, itemIndex=%d, block=0x%08lX, result=%p", editor, i, b, did);
     g_copyStep = "replacing terrain";
     DWORD map = MapOf(editor), info = InfoOf(b); Coord c = { XOf(b), YOf(b), ZOf(b) }, column = { c.x, 0, c.z };
     if (g_itemAdds[i]) did->raised++;
@@ -155,6 +168,7 @@ static void PlacePiece(DWORD editor, int i, DWORD b, Pasted* did) {
     DWORD now = BlockAt_F()(map, column); did->wrong += !now || !SameBlock(now, b);
 }
 static bool Paste(DWORD editor, Tile at) {                              // false: nothing was placed
+    TRACE("editor=0x%08lX, pasteOrigin=(%d,%d,%d)", editor, at.x, at.z, at.y);
     DWORD map = MapOf(editor), track = 0, began = GetTickCount(); Pasted did = {};
     ReadTaken(map); int skipped = Plan(map, at, g_oversize);
     g_copyStep = "loading the copy";
@@ -185,11 +199,13 @@ static bool Paste(DWORD editor, Tile at) {                              // false
 
 // ---- What is in a box, and deleting it
 static int CountBlocks(DWORD map, const Area& a) {
+    TRACE("map=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", map, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     static Tile t[BLOCK_TILES]; int n = 0;
     EachBlock(map, [&](DWORD b, DWORD) { if (!IsTerrain(b)) n += Touches(a, t, TilesOf(b, t, BLOCK_TILES)); });
     return n;
 }
 static bool HasTerrain(DWORD map, const Area& a) {
+    TRACE("map=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", map, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     ReadGround(map, map);
     const int endX = min(a.x1 + 1, min((int)SizeX(map), MAP_MAX)), endZ = min(a.z1 + 1, min((int)SizeZ(map), MAP_MAX));
     for (int x = a.x0; x < endX; x++) for (int z = a.z0; z < endZ; z++) {
@@ -200,13 +216,14 @@ static bool HasTerrain(DWORD map, const Area& a) {
 }
 struct SavedBlock {                                                     // a block made from a placed one. No extra data and no skin.
     DWORD data[0x64 / 4];
-    explicit SavedBlock(DWORD block) { memcpy(data, (void*)block, sizeof data); data[0x0C / 4] = data[0x20 / 4] = 0; }
-    operator DWORD() { return (DWORD)data; }
+    explicit SavedBlock(DWORD block) { TRACE("this=%p, block=0x%08lX", this, block); memcpy(data, (void*)block, sizeof data); data[0x0C / 4] = data[0x20 / 4] = 0; }
+    operator DWORD() { TRACE("this=%p", this); return (DWORD)data; }
 };
 static DWORD g_doomed[ITEMS];                                           // blocks to be removed. The list of the track changes while that is done.
-static void Doom(DWORD block, int* n) { if (*n < ITEMS) g_doomed[(*n)++] = block; }
+static void Doom(DWORD block, int* n) { TRACE("block=0x%08lX, count=%p", block, n); if (*n < ITEMS) g_doomed[(*n)++] = block; }
 
 static int DeleteBlocks(DWORD editor, const Area& a) {
+    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", editor, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     static Tile t[BLOCK_TILES]; int n = 0;
     g_copyStep = "deleting blocks";
     EachBlock(MapOf(editor), [&](DWORD b, DWORD) { if (!IsTerrain(b) && Touches(a, t, TilesOf(b, t, BLOCK_TILES))) Doom(b, &n); });
@@ -215,6 +232,7 @@ static int DeleteBlocks(DWORD editor, const Area& a) {
 }
 // Pieces of terrain above the ground, unless a block stands on them. What is left in the column is placed again, so that the game knows it.
 static int DeleteRaised(DWORD editor, const Area& a) {                  // after ReadTaken
+    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", editor, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     DWORD map = MapOf(editor); int n = 0;
     g_copyStep = "deleting raised terrain";
     EachBlock(map, [&](DWORD b, DWORD) {
@@ -234,6 +252,7 @@ static int DeleteRaised(DWORD editor, const Area& a) {                  // after
     return n;
 }
 static int LevelGround(DWORD editor, const Area& a, int* kept) {        // after ReadTaken
+    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d), keptCount=%p", editor, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1, kept);
     DWORD map = MapOf(editor), info = PlainGround(map); int n = 0; const int ground = GroundLevel(map);
     const int endX = min(a.x1 + 1, min((int)SizeX(map), MAP_MAX)), endZ = min(a.z1 + 1, min((int)SizeZ(map), MAP_MAX));
     g_copyStep = "levelling the ground";
@@ -248,6 +267,7 @@ static int LevelGround(DWORD editor, const Area& a, int* kept) {        // after
     return n;
 }
 static int DeleteArea(DWORD editor, const Area& a) {                    // leaves plain ground. Returns the number of blocks.
+    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", editor, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     DWORD map = MapOf(editor), began = GetTickCount(); int kept = 0, blocks = DeleteBlocks(editor, a);
     ReadTaken(map);                                                     // blocks above the box keep their ground
     int terrain = DeleteRaised(editor, a);

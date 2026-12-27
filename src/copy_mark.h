@@ -5,11 +5,12 @@
 
 static DWORD g_red, g_redNode;
 static bool g_blueOn, g_redOn;
-static DWORD BlueMark(DWORD editor) { return At(editor, 0x3FC); }
-static DWORD BlueNode(DWORD editor) { return At(editor, 0x400); }
-static void ShowNode(DWORD node, bool show) { Call(node, show ? 0x100 : 0x104); }
+static DWORD BlueMark(DWORD editor) { TRACE("editor=0x%08lX", editor); return At(editor, 0x3FC); }
+static DWORD BlueNode(DWORD editor) { TRACE("editor=0x%08lX", editor); return At(editor, 0x400); }
+static void ShowNode(DWORD node, bool show) { TRACE("node=0x%08lX, visible=%d", node, show); Call(node, show ? 0x100 : 0x104); }
 
 static void MakeRed(DWORD editor) {
+    TRACE("editor=0x%08lX", editor);
     typedef void(__thiscall* Use)(DWORD, DWORD); typedef void(__thiscall* Move)(DWORD, const float*, DWORD); typedef void(__thiscall* Put)(DWORD, DWORD, const float*);
     g_copyStep = "making the red highlight";
     // Rotation, place, and a pointer or 0 that the scene reads as a 13th value (47775D). dev3 crashed without it.
@@ -27,12 +28,14 @@ static void MakeRed(DWORD editor) {
     g_red = mark; g_redNode = node;
 }
 static void DropRed() {                                                 // only while the editor is open
+    TRACE("");
     if (g_redNode) { ShowNode(g_redNode, false); NodeRemove_F()(g_redNode); Release_F()(g_redNode); }
     Destroy(g_red, 4); g_red = g_redNode = 0; g_redOn = false;
 }
 
 // Colours the cells that are `state`. The builder wants a box of cells from 0,0,0 and draws the faces between coloured and other cells.
 static bool ShowCells(DWORD mark, DWORD node, BYTE state, const float* color) {
+    TRACE("mark=0x%08lX, node=0x%08lX, state=%u, color=%p", mark, node, (unsigned)state, color);
     static const int MANY = 8000;                                       // of more faces only the edges are drawn
     auto Is = [&](int x, int y, int z) { return OnGrid(x, z) && y >= 0 && y < STOREYS && g_cells[x][z][y] == state; };
     auto Open = [&](int x, int y, int z) {                              // in how many of the three directions a face is seen
@@ -57,12 +60,14 @@ static bool ShowCells(DWORD mark, DWORD node, BYTE state, const float* color) {
     return data != NULL;
 }
 static void ShowStates(DWORD editor) {
+    TRACE("editor=0x%08lX", editor);
     static const float BLUE[4] = { 0.05f, 0.05f, 0.17f, 1 }, RED[4] = { 0.30f, 0.04f, 0.03f, 1 };
     g_copyStep = "showing the tiles";
     if (BlueMark(editor) && BlueNode(editor)) g_blueOn = ShowCells(BlueMark(editor), BlueNode(editor), WILL, BLUE);
     if (g_red) g_redOn = ShowCells(g_red, g_redNode, SKIPPED, RED);
 }
 static void HideStates(DWORD editor) {
+    TRACE("editor=0x%08lX", editor);
     if (g_blueOn && BlueNode(editor)) ShowNode(BlueNode(editor), false);
     if (g_redOn && g_redNode) ShowNode(g_redNode, false);
     g_blueOn = g_redOn = false;
