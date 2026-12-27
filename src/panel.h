@@ -126,7 +126,7 @@ static void Place(DWORD frame, DWORD control, float x, float y, float z) {
 // The buttons: 64 x 64 units, in the style of the sidebar icons. Grey is off, white and blue is on.
 struct Point { float x, y; };
 static float Outside(const Point* p, int n, float x, float y) {         // distance to a polygon, negative inside
-    TRACE("vertices=%p, count=%d, point=(%.3f,%.3f)", p, n, x, y);
+    //TRACE("vertices=%p, count=%d, point=(%.3f,%.3f)", p, n, x, y); //je desactive, sature les logs
     float best = 1e9f; bool in = false;
     for (int i = 0, j = n - 1; i < n; j = i++) {
         float ex = p[j].x - p[i].x, ey = p[j].y - p[i].y, wx = x - p[i].x, wy = y - p[i].y;
@@ -137,7 +137,7 @@ static float Outside(const Point* p, int n, float x, float y) {         // dista
     return in ? -sqrtf(best) : sqrtf(best);
 }
 static float Rect(float x, float y, float x0, float y0, float x1, float y1) {
-    TRACE("point=(%.3f,%.3f), bounds=(%.3f,%.3f)-(%.3f,%.3f)", x, y, x0, y0, x1, y1);
+    //TRACE("point=(%.3f,%.3f), bounds=(%.3f,%.3f)-(%.3f,%.3f)", x, y, x0, y0, x1, y1); //je desactive, sature les logs
     const Point p[4] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
     return Outside(p, 4, x, y);
 }
