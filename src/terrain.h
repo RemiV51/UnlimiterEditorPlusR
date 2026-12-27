@@ -27,7 +27,6 @@ static DWORD g_table[SLOTS], g_editor;
 // TMUnlimiter also switches off the game's builder of the terrain hierarchy (60EA50 returns 0 at once), so the tree at
 // collection +40 is missing. Same result as 60EA50, plus a stop for terrain types that lead back to themselves.
 static DWORD BuildNode(DWORD coll, DWORD zone, DWORD parent, DWORD depth) {
-    TRACE("collection=0x%08lX, zone=0x%08lX, parent=0x%08lX, depth=%lu", coll, zone, parent, depth);
     if (depth > 16) return 0;
     for (DWORD p = parent; p; p = At(p, 4)) if (At(p, 0) == zone) return 0;
     DWORD node = NewObject(0x28);
@@ -51,9 +50,9 @@ static DWORD BuildNode(DWORD coll, DWORD zone, DWORD parent, DWORD depth) {
 // One column from the ground up: every terrain it stands on, its own on top
 struct Chain {
     DWORD n, ids[16]; BYTE heights[16];
-    bool Push(DWORD id, BYTE h) { TRACE("this=%p, terrainId=0x%08lX, height=%u, chainLength=%lu", this, id, (unsigned)h, n); if (n >= 16) return false; ids[n] = id; heights[n++] = h; return true; }
-    bool Top(DWORD id, DWORD h) const { TRACE("this=%p, terrainId=0x%08lX, height=%lu, chainLength=%lu", this, id, h, n); return n && ids[n - 1] == id && heights[n - 1] == h; }
-    DWORD Common(const Chain& o) const { TRACE("this=%p, other=%p, chainLengths=%lu/%lu", this, &o, n, o.n); DWORD k = 0; while (k < n && k < o.n && ids[k] == o.ids[k] && heights[k] == o.heights[k]) k++; return k; }
+    bool Push(DWORD id, BYTE h) { if (n >= 16) return false; ids[n] = id; heights[n++] = h; return true; }
+    bool Top(DWORD id, DWORD h) const { return n && ids[n - 1] == id && heights[n - 1] == h; }
+    DWORD Common(const Chain& o) const { DWORD k = 0; while (k < n && k < o.n && ids[k] == o.ids[k] && heights[k] == o.heights[k]) k++; return k; }
 };
 
 static struct Columns {
@@ -63,19 +62,17 @@ static struct Columns {
     bool ownHistory; DWORD ownTree;
     Chain* chains; DWORD steps[64][3], stepCount;    // step: lower terrain, upper terrain, height
 
-    Coord At0(DWORD i) { TRACE("this=%p, columnIndex=%lu, mapWidth=%lu", this, i, sizeZ); Coord c = { i / sizeZ, 0, i % sizeZ }; return c; }
+    Coord At0(DWORD i) { Coord c = { i / sizeZ, 0, i % sizeZ }; return c; }
 
     // Replacing a tile, the game asks for the terrain type of the block that is there. Custom blocks have none, so for
     // this one operation they look like plain ground, which the game leaves alone. Inside the drag they look one step
     // too high (Expose), so that they are always replaced.
     void Hide(DWORD i, DWORD block, DWORD info, DWORD y) {
-        TRACE("this=%p, columnIndex=%lu, block=0x%08lX, blockInfo=0x%08lX, height=%lu", this, i, block, info, y);
         DWORD* h = hidden + i * 5;
         h[0] = block; h[1] = InfoOf(block); h[2] = YOf(block); h[3] = DirOf(block); h[4] = FlagsOf(block);
         InfoOf(block) = info; YOf(block) = y;
     }
     void Expose(Coord a, Coord b) {
-        TRACE("this=%p, start=(%lu,%lu,%lu), end=(%lu,%lu,%lu)", this, a.x, a.y, a.z, b.x, b.y, b.z);
         for (DWORD x = a.x; x <= b.x; x++)
             for (DWORD z = a.z; z <= b.z; z++) {
                 DWORD i = x * sizeZ + z;
@@ -83,7 +80,6 @@ static struct Columns {
             }
     }
     void Unhide(DWORD block) {                       // one block that is about to be removed, or 0 for all
-        TRACE("this=%p, block=0x%08lX", this, block);
         for (DWORD i = 0; i < count; i++) {
             DWORD* h = hidden + i * 5;
             if (!bad[i] || !h[0] || (block && h[0] != block)) continue;
@@ -95,7 +91,6 @@ static struct Columns {
     // repainting an outline made with TMUnlimiter (walls and corners around nothing) would flatten all of it.
     // Such edges count as the terrain below them: replaced where the drag needs the place, otherwise left alone.
     DWORD HideHandMade() {
-        TRACE("this=%p, map=0x%08lX, columns=%lu", this, map, count);
         const DWORD FLAT = 1 << 4 | 1 << 8 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 13;
         DWORD* lower = (DWORD*)calloc(count, 4); DWORD n = 0;
         if (!lower) return 0;
@@ -124,13 +119,11 @@ static struct Columns {
 
     // The step from terrain a at height h to terrain b at height y, one storey up
     bool Up(DWORD a, int h, DWORD b, int y) {
-        TRACE("this=%p, fromTerrain=0x%08lX at %d, toTerrain=0x%08lX at %d", this, a, h, b, y);
         for (DWORD k = 0; k < stepCount; k++) if (steps[k][0] == a && steps[k][1] == b && h + (int)steps[k][2] == y) return true;
         return false;
     }
     // Column i next to one with a known chain: on the same storey, one up, one down, or up from the same terrain below
     bool Join(DWORD i, const Chain& a) {
-        TRACE("this=%p, columnIndex=%lu, sourceChain=%p", this, i, &a);
         DWORD id = *TopTerrain_F()(map, keepTypes[i]), t = a.n - 1; int y = keepHeights[i]; Chain c = a;
         if (a.Top(id, y)) {}
         else if (Up(a.ids[t], a.heights[t], id, y)) { if (!c.Push(id, (BYTE)y)) return false; }
@@ -141,7 +134,6 @@ static struct Columns {
         return true;
     }
     template <class F> void Around(DWORD i, F f) {   // the 8 neighbours inside the map
-        TRACE("this=%p, columnIndex=%lu, callback=<callable>", this, i);
         int x = i / sizeZ, z = i % sizeZ;
         for (int a = x - 1; a <= x + 1; a++)
             for (int c = z - 1; c <= z + 1; c++)
@@ -154,7 +146,6 @@ static struct Columns {
     // 2. What is still too high for a neighbour counts as the highest storey that fits.
     // Such columns are `bad`: replaced where the drag needs the place, otherwise left alone.
     bool BuildChains(DWORD baseId, DWORD ground) {
-        TRACE("this=%p, baseTerrainId=0x%08lX, groundHeight=%lu, columns=%lu", this, baseId, ground, count);
         DWORD n = At(coll, 0x14), list = At(coll, 0x18);
         for (DWORD k = 0; k < n && stepCount < 64; k++) {
             DWORD z = At(list, k * 4);
@@ -188,7 +179,6 @@ static struct Columns {
     }
 
     bool Begin(DWORD m) {
-        TRACE("this=%p, map=0x%08lX", this, m);
         memset(this, 0, sizeof *this);
         map = m; coll = Collection(m); sizeX = SizeX(m); sizeZ = SizeZ(m); count = sizeX * sizeZ;
         if (!count || At(m, 0x3C) != count || At(m, 0x44) != count) {
@@ -268,18 +258,16 @@ static struct Columns {
         return true;
     }
     // TMUnlimiter updates the arrays its own way whenever a terrain block changes. The terrain code must not see that.
-    void Keep() { TRACE("this=%p, columns=%lu", this, count); memcpy(keepTypes, types, count * 4); memcpy(keepHeights, heights, count); }
-    void PutBack() { TRACE("this=%p, columns=%lu", this, count); memcpy(types, keepTypes, count * 4); memcpy(heights, keepHeights, count); }
+    void Keep() { memcpy(keepTypes, types, count * 4); memcpy(keepHeights, heights, count); }
+    void PutBack() { memcpy(types, keepTypes, count * 4); memcpy(heights, keepHeights, count); }
     // What TMUnlimiter wrote for a column it just placed is what it gets back at the end
     void Placed(Coord c) {
-        TRACE("this=%p, position=(%lu,%lu,%lu)", this, c.x, c.y, c.z);
         if (c.x >= sizeX || c.z >= sizeZ) return;
         DWORD i = c.x * sizeZ + c.z;
         placed[i] = 1; oldTypes[i] = types[i]; oldHeights[i] = heights[i];
     }
 
     DWORD RestoreTypes() {
-        TRACE("this=%p, columns=%lu", this, count);
         Unhide(0);
         DWORD changed = 0;
         for (DWORD i = 0; i < count; i++) changed += placed[i];
@@ -288,13 +276,11 @@ static struct Columns {
     }
     // After a failure: the terrain types go back to TMUnlimiter's form, the unfinished list is dropped without freeing it
     void Abandon() {
-        TRACE("this=%p, map=0x%08lX", this, map);
         RestoreTypes();
         if (ownHistory) At(map, 0x4C) = At(map, 0x50) = 0;
         if (ownTree) At(coll, 0x40) = 0;
     }
     DWORD End() {
-        TRACE("this=%p, map=0x%08lX", this, map);
         DWORD changed = RestoreTypes();
         if (ownHistory) FreeHistory_F()(map + 0x4C);
         if (ownTree) { At(coll, 0x40) = 0; NodeFree_F()(ownTree); FreeObject(ownTree); }
@@ -302,16 +288,13 @@ static struct Columns {
         return changed;
     }
     void Free() {
-        TRACE("this=%p", this);
         free(oldTypes); free(keepTypes); free(hidden); free(oldHeights); free(keepHeights); free(placed); free(bad); free(chains);
         oldTypes = keepTypes = hidden = NULL; oldHeights = keepHeights = placed = bad = NULL; chains = NULL;
     }
 } g_columns;
 
 static const DWORD SLOT_ADD = 0x110, SLOT_REMOVE = 0x118;
-static int __fastcall AddBlock(DWORD self, DWORD edx, DWORD info, DWORD a, Coord c, DWORD dir, DWORD variant, DWORD d, DWORD e, DWORD f, DWORD g) {
-    TRACE("self=0x%08lX, edx=0x%08lX, blockInfo=0x%08lX, argA=0x%08lX, position=(%lu,%lu,%lu), direction=%lu, variant=%lu, extras=(0x%08lX,0x%08lX,0x%08lX,0x%08lX)",
-        self, edx, info, a, c.x, c.y, c.z, dir, variant, d, e, f, g);
+static int __fastcall AddBlock(DWORD, DWORD, DWORD info, DWORD a, Coord c, DWORD dir, DWORD variant, DWORD d, DWORD e, DWORD f, DWORD g) {
     typedef int(__thiscall* F)(DWORD, DWORD, DWORD, Coord, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
     g_columns.Keep();
     int result = ((F)At(TERRAIN + g_shift, SLOT_ADD))(g_editor, info, a, c, dir, variant, d, e, f, g);
@@ -319,8 +302,7 @@ static int __fastcall AddBlock(DWORD self, DWORD edx, DWORD info, DWORD a, Coord
     g_columns.PutBack();
     return result;
 }
-static int __fastcall RemoveBlock(DWORD self, DWORD edx, DWORD block, DWORD a, DWORD b) {
-    TRACE("self=0x%08lX, edx=0x%08lX, block=0x%08lX, argA=0x%08lX, argB=0x%08lX", self, edx, block, a, b);
+static int __fastcall RemoveBlock(DWORD, DWORD, DWORD block, DWORD a, DWORD b) {
     typedef int(__thiscall* F)(DWORD, DWORD, DWORD, DWORD);
     g_columns.Unhide(block);
     g_columns.Keep();
@@ -330,7 +312,6 @@ static int __fastcall RemoveBlock(DWORD self, DWORD edx, DWORD block, DWORD a, D
 }
 
 static bool BuildTable() {
-    TRACE("");
     BYTE* p = (BYTE*)VirtualAlloc(NULL, SLOTS * 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!p) return false;
     for (int i = 0; i < SLOTS; i++, p += 16) {       // mov ecx,[g_editor] / jmp method
@@ -349,7 +330,6 @@ static int g_failures;                               // drags stopped by an erro
 static const char* g_step;
 
 static void FreeList() {
-    TRACE("terrainList=0x%08lX", g_tool.list);
     if (!g_tool.list) return;
     FreeBytes_F()(g_tool.list + 0xC);
     FreeIds_F()(g_tool.list);
@@ -359,7 +339,6 @@ static void FreeList() {
 
 // TMUnlimiter shows its own wrapper blocks for terrain. They keep the terrain type at +138, in all versions looked at.
 static DWORD ZoneOf(DWORD coll, DWORD block) {
-    TRACE("collection=0x%08lX, block=0x%08lX", coll, block);
     for (int i = 0; i < 4 && IsHostClass(block, "CGameCtnBlockInfoTemporaryMock"); i++) block = At(block, 0x130);
     if (!block) return 0;
     if (IsHostClass(block, "CGameCtnBlockInfoLandscapeHighMock") || IsHostClass(block, "CGameCtnBlockInfoLandscapeFlatMock")) {
@@ -376,11 +355,10 @@ static bool g_strict;                                // for tests: decide like t
 // Applies the terrain to one rectangle. The game takes the old terrain from the start tile, so a rectangle that does
 // not contain the drag's start gets a copy of that tile's values in its corner first. They are overwritten at once.
 typedef Chain StartTile;
-static bool ReadStart(Coord c, StartTile* t) { TRACE("position=(%lu,%lu,%lu), output=%p", c.x, c.y, c.z, t); *t = g_columns.chains[c.x * g_columns.sizeZ + c.z]; return t->n != 0; }
+static bool ReadStart(Coord c, StartTile* t) { *t = g_columns.chains[c.x * g_columns.sizeZ + c.z]; return t->n != 0; }
 
 // What the drag puts everywhere, from the start tile. Same steps as the beginning of ApplyArea.
 static bool Target(DWORD zone, Coord s, Chain* t) {
-    TRACE("zone=0x%08lX, start=(%lu,%lu,%lu), targetOut=%p", zone, s.x, s.y, s.z, t);
     Chain c; ReadStart(s, &c);
     DWORD id = At(zone, 0x14), n = c.n; BYTE h = TargetHeight_F()(&g_tool, s, id);
     *t = c;
@@ -395,13 +373,11 @@ static bool Target(DWORD zone, Coord s, Chain* t) {
 }
 // The game's own check looks at the tile alone and trusts that the ones around it fit. Here they may not.
 static bool Allowed(DWORD block, Coord c, const Chain& target, Text* err) {
-    TRACE("block=0x%08lX, position=(%lu,%lu,%lu), targetChain=%p, errorOut=%p", block, c.x, c.y, c.z, &target, err);
     bool fits = CheckTile_F()(&g_tool, block, c, 0, err) != 0;
     if (fits) g_columns.Around(c.x * g_columns.sizeZ + c.z, [&](DWORD k) { fits = fits && target.Common(g_columns.chains[k]) + 1 >= target.n; });
     return fits;
 }
 static void ApplyRect(DWORD block, const StartTile* t, Coord a, Coord b) {
-    TRACE("block=0x%08lX, sourceChain=%p, start=(%lu,%lu,%lu), end=(%lu,%lu,%lu)", block, t, a.x, a.y, a.z, b.x, b.y, b.z);
     g_columns.Expose(a, b);
     DWORD i = a.x * g_columns.sizeZ + a.z, h = At(At(g_columns.map, 0x50), i * 4);
     g_columns.types[i] = t->ids[t->n - 1]; g_columns.heights[i] = t->heights[t->n - 1];
@@ -417,7 +393,6 @@ static void ApplyRect(DWORD block, const StartTile* t, Coord a, Coord b) {
 }
 // Applies the terrain to the tiles marked in `ok`, in rectangles as big as possible. Clears the marks.
 static void ApplyAllowed(DWORD block, const StartTile* start, BYTE* ok, DWORD x0, DWORD z0, DWORD x1, DWORD z1, DWORD y) {
-    TRACE("block=0x%08lX, sourceChain=%p, allowed=%p, bounds=(%lu,%lu)-(%lu,%lu), height=%lu", block, start, ok, x0, z0, x1, z1, y);
     const DWORD w = z1 - z0 + 1;
     for (DWORD x = x0; x <= x1; x++)
         for (DWORD z = z0; z <= z1; z++) {
@@ -435,7 +410,6 @@ static void ApplyAllowed(DWORD block, const StartTile* start, BYTE* ok, DWORD x0
 }
 
 static void Terraform(DWORD editor, DWORD zone) {
-    TRACE("editor=0x%08lX, terrainZone=0x%08lX", editor, zone);
     DWORD map = MapOf(editor), coll = Collection(map), sizeX = SizeX(map), sizeZ = SizeZ(map);
     bool flat = At(zone, 0x1C) == 0;
     if (!flat) {                                     // a border block: use the terrain it leads up to
