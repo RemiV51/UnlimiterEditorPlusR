@@ -1,234 +1,246 @@
 # Architecture
 
-## Purpose
+## Objectif
 
-Unlimiter Editor Plus is a 32-bit Windows DLL that adds tools to the TrackMania United Forever editor when it is loaded with TMUnlimiter.
+Unlimiter Editor Plus est une DLL Windows 32 bits qui ajoute des outils à l'éditeur de TrackMania United Forever lorsqu'elle est chargée avec TMUnlimiter.
 
-The project adds:
+Le projet ajoute :
 
-- Terraform mode
-- Oversize mode
-- Copy, cut, paste, turn, raise/lower, select-all, and delete operations
-- A backdrop behind the block panel
-- Debug logging and optional function tracing
+- Le mode Terraform
+- Le mode Oversize
+- Les opérations Copier, Couper, Coller, Tourner, Monter/Descendre, Sélectionner tout et Supprimer
+- Un fond derrière le panneau de blocs
+- La journalisation de débogage et le traçage facultatif des fonctions
 
-It is a native in-process modification. It reads game objects from memory, calls selected game functions, and replaces two editor method-table entries.
+Il s'agit d'une modification native en processus. Elle lit les objets du jeu en mémoire, appelle certaines fonctions du jeu et remplace deux entrées de sa table de méthodes.
 
-## Load and compatibility
+## Chargement et compatibilité
 
-The entry point is `DllMain()` in `src/editor_plus.cpp`.
+Le point d'entrée est `DllMain()` dans `src/editor_plus.cpp`.
 
-At process attachment, it:
+Lors du chargement du processus, la DLL :
 
-1. Creates or truncates `UnlimiterEditorPlus.log` next to the DLL.
-2. Detects the game's ASLR shift relative to its expected load address.
-3. Optionally reads `debug: 1` from `description.yaml` and enables function tracing.
-4. Finds and validates the loaded TMUnlimiter module.
-5. Verifies the known entry bytes of the game functions and method-table slots.
-6. Creates the editor method-table stubs.
-7. Registers an exception handler.
+1. Crée ou tronque `UnlimiterEditorPlus.log` à côté de la DLL.
+2. Détermine le déplacement ASLR relatif à l'adresse de chargement prévue.
+3. Lit éventuellement `debug: 1` dans `description.yaml` et active le traçage des fonctions.
+4. Recherche et valide le module TMUnlimiter chargé.
+5. Vérifie les octets connus des fonctions du jeu et des emplacements de la table de méthodes.
+6. Crée les points d'entrée de substitution de la table de méthodes de l'éditeur.
+7. Enregistre un gestionnaire d'exceptions.
 
-The project supports TMUnlimiter 2.0 and newer. `src/host.h` locates host-specific features dynamically, while fixed game offsets are checked before they are used. If the host or game layout does not match, the DLL disables itself instead of continuing with guessed addresses.
+### Déplacement ASLR relatif
 
-The Windows compatibility layer in `src/compat.h` provides exception handling and calling-convention helpers for both Microsoft C++ and MinGW-w64 builds.
+ASLR signifie *Address Space Layout Randomization* (randomisation de la disposition de l'espace d'adressage). À chaque lancement, Windows peut charger le jeu à une adresse différente de celle prévue dans les pointeurs compilés du module.
 
-## Injection and event loop
+Le **déplacement ASLR relatif** est la différence entre l'adresse réelle de chargement du jeu et son adresse de chargement attendue. La DLL l'utilise pour convertir des adresses internes fixes en adresses réellement utilisées dans le processus. Elle ajoute notamment ce décalage aux adresses attendues au moyen d'une opération équivalente à :
 
-TMLoader loads the DLL. The `EditorPlusExport` export exists for the loader/import mechanism and for the basic load test.
+```text
+adresse réelle = adresse attendue + déplacement ASLR relatif
+```
 
-The mouse method-table entry is replaced with `MouseStub`. It saves the CPU registers, calls `OnMouse()`, restores the registers, and jumps to the original mouse function.
+Ce déplacement est donc une **distance relative** entre deux emplacements de module, et non une adresse absolue. Si les adresses ou signatures du jeu ne correspondent pas à celles attendues, la DLL refuse de poursuivre afin d'éviter toute modification basée sur une estimation incorrecte.
 
-`OnMouse()` captures:
+Le projet prend en charge TMUnlimiter 2.0 et les versions ultérieures. `src/host.h` localise dynamiquement les fonctionnalités propres à l'hôte, tandis que les offsets fixes du jeu sont vérifiés avant toute utilisation. Si l'hôte ou la disposition du jeu ne correspond pas, la DLL se désactive plutôt que de continuer avec des adresses supposées.
 
-- Cursor coordinates
-- Left-button placement state
-- Right-button rotation state
-- Mouse-wheel input
-- Height changes
-- Alt/view movement state
+La couche de compatibilité Windows de `src/compat.h` fournit la gestion des exceptions et les fonctions d'aide liées aux conventions d'appel, pour les compilations Microsoft C++ et MinGW-w64.
 
-It records events for processing outside the game's event code. The timer callback `OnTimer()` runs approximately every 15 ms and:
+## Injection et boucle d'événements
 
-- Detects whether the editor was closed.
-- Creates or refreshes the custom panel.
-- Updates Oversize state and block-icon fading.
-- Processes Copy mode actions.
-- Processes Terraform and Oversize button clicks.
+TMLoader charge la DLL. L'export `EditorPlusExport` sert au mécanisme de chargement/importation et au test de chargement de base.
 
-Only one timer callback is processed at a time. This reduces reentrancy around game objects and loading operations.
+L'entrée de la table de méthodes liée à la souris est remplacée par `MouseStub`. Cette fonction conserve les registres CPU, appelle `OnMouse()`, restaure les registres, puis saute vers la fonction souris originale.
 
-## Main source modules
+`OnMouse()` capture :
 
-| Module | Responsibility |
+- Les coordonnées du curseur
+- L'état de placement du bouton gauche
+- L'état de rotation du bouton droit
+- L'entrée de la molette
+- Les changements de hauteur
+- L'état du déplacement Alt/vue
+
+Elle enregistre les événements afin qu'ils soient traités hors du code d'événements du jeu. La fonction de rappel `OnTimer()` s'exécute environ toutes les 15 ms et :
+
+- Détecte si l'éditeur a été fermé.
+- Crée ou actualise le panneau personnalisé.
+- Met à jour l'état Oversize et le fondu des icônes de blocs.
+- Traite les actions du mode Copier.
+- Traite les clics sur les boutons Terraform et Oversize.
+
+Un seul rappel du minuteur est traité à la fois. Cela limite la réentrée autour des objets du jeu et des opérations de chargement.
+
+## Modules sources principaux
+
+| Module | Responsabilité |
 |---|---|
-| `src/editor_plus.cpp` | DLL entry point, compatibility checks, method-table hooks, mouse stub, timer, and exception handling |
-| `src/game.h` | Game-memory field offsets, function declarations, memory helpers, logging, and code-signature checks |
-| `src/host.h` | TMUnlimiter detection, version discovery, host class access, and rebuild-function discovery |
-| `src/panel.h` | Custom frame backdrop and editor buttons |
-| `src/terrain.h` | Terraform drag calculation, terrain chains, validity checks, and area application |
-| `src/oversize.h` | Vanilla/Oversize cursor handling and icon fading |
-| `src/copy.h` | Copy mode state, mouse input, selection, tool actions, and frame updates |
-| `src/copy_clip.h` | Track snapshotting and conversion of placed blocks into copy items and tiles |
-| `src/copy_mark.h` | Blue selection previews and red invalid-placement previews |
-| `src/copy_panel.h` | Copy-mode control panel and status messages |
-| `src/copy_paste.h` | Placement planning, paste, cut, delete, undo integration, and terrain restoration |
+| `src/editor_plus.cpp` | Point d'entrée de la DLL, vérifications de compatibilité, hooks de la table de méthodes, stub souris, minuteur et gestion des exceptions |
+| `src/game.h` | Offsets des champs en mémoire du jeu, déclarations de fonctions, fonctions d'aide mémoire, journalisation et vérification des signatures de code |
+| `src/host.h` | Détection de TMUnlimiter, découverte de version, accès aux classes de l'hôte et découverte de la fonction de reconstruction |
+| `src/panel.h` | Fond personnalisé du panneau et boutons de l'éditeur |
+| `src/terrain.h` | Calcul du glisser-déposer Terraform, chaînes de terrain, vérifications de validité et application des zones |
+| `src/oversize.h` | Gestion du curseur Vanilla/Oversize et fondu des icônes |
+| `src/copy.h` | État du mode Copier, saisie souris, sélection, actions des outils et mise à jour des images |
+| `src/copy_clip.h` | Capture de la piste et conversion des blocs placés en éléments copiés et tuiles |
+| `src/copy_mark.h` | Aperçus bleus de la sélection et aperçus rouges des placements invalides |
+| `src/copy_panel.h` | Panneau de contrôle du mode Copier et messages d'état |
+| `src/copy_paste.h` | Planification du placement, collage, coupe, suppression, intégration de l'annulation et restauration du terrain |
 
-## User interface
+## Interface utilisateur
 
-The existing block-editor frame is located from the editor object's UI fields. The addon adds controls into that frame at fixed screenshot-space positions.
+Le cadre existant du panneau de blocs est localisé à partir des champs UI de l'objet éditeur. Le module complémentaire ajoute ses contrôles à ce cadre à des positions fixes correspondant aux captures d'écran.
 
-The normal block panel gets a backdrop control behind the block icons. The backdrop captures clicks that would otherwise land beside an icon and fall through to the track.
+Le panneau normal des blocs reçoit un contrôle de fond placé derrière les icônes. Ce fond capture les clics effectués à côté d'une icône qui autrement traverseraient jusqu'à la piste.
 
-Three buttons are created beside the bulldozer:
+Trois boutons sont créés à côté du bulldozer :
 
 - Terraform
 - Oversize
-- Copy
+- Copier
 
-In Copy mode, the block panel is covered by a tool panel containing selection, copy, cut, paste, turn, and delete controls.
+En mode Copier, le panneau de blocs est remplacé par un panneau d'outils contenant les commandes de sélection, copie, coupe, collage, rotation et suppression.
 
-The custom controls use the game's icon, layout, bitmap, and mouse-control objects. Consequently, they follow the existing interface scaling and rendering model.
+Les contrôles personnalisés utilisent les objets du jeu pour les icônes, la disposition, les bitmap et les commandes souris. Ils suivent ainsi le modèle existant de mise à l'échelle et de rendu de l'interface.
 
-## Terraform mode
+## Mode Terraform
 
-Terraform mode replaces the normal `PlaceArea` call only for terrain placements.
+Le mode Terraform remplace l'appel normal `PlaceArea` uniquement pour les placements de terrain.
 
-The implementation:
+L'implémentation :
 
-1. Resolves the selected block or border to a terrain zone.
-2. Reads the start and end coordinates of the editor drag.
-3. Normalizes all terrain columns into a common chain representation.
-4. Converts the starting column to the desired target height and terrain.
-5. Checks every tile and all neighbouring tiles for validity.
-6. Skips invalid tiles.
-7. Applies valid rectangles through the game's terrain-area function.
+1. Résout le bloc ou la bordure sélectionné vers une zone de terrain.
+2. Lit les coordonnées de début et de fin du glisser-déposer dans l'éditeur.
+3. Normalise toutes les colonnes de terrain dans une représentation commune en chaînes.
+4. Convertit la colonne de départ à la hauteur et au type de terrain voulus.
+5. Vérifie chaque tuile et toutes les tuiles voisines.
+6. Ignore les tuiles invalides.
+7. Applique les rectangles valides via la fonction de zone de terrain du jeu.
 
-The temporary terrain-tool object contains the memory layout expected by the game's terrain code. The implementation also preserves and restores the game's terrain arrays and history objects.
+L'objet temporaire de l'outil de terrain contient la disposition mémoire attendue par le code de terrain du jeu. L'implémentation préserve aussi les tableaux de terrain et les objets d'historique du jeu, puis les restaure.
 
-The operation remains integrated with the normal preview, sounds, and undo behavior.
+L'opération reste intégrée à l'aperçu, aux sons et au comportement d'annulation normaux.
 
-## Oversize mode
+## Mode Oversize
 
-Oversize mode is available only for tracks marked as Vanilla. TMUnlimiter tracks already support expanded track sizes.
+Le mode Oversize est disponible uniquement pour les pistes marquées comme Vanilla. Les pistes TMUnlimiter prennent déjà en charge des tailles étendues.
 
-When disabled for Vanilla tracks, the mouse cursor is clamped to the track dimensions while accounting for the block's width, height, and depth.
+Lorsqu'il est désactivé pour une piste Vanilla, le curseur est limité aux dimensions de la piste en tenant compte de la largeur, de la hauteur et de la profondeur du bloc.
 
-When enabled:
+Lorsqu'il est activé :
 
-1. The cursor can move within the TMUnlimiter 256 × 256 × 256 limit.
-2. The addon determines which block types may exist outside the normal track area.
-3. It progressively loads and checks block articles in small batches.
-4. It fades icon materials for folders or blocks that cannot fit outside.
+1. Le curseur peut se déplacer dans la limite TMUnlimiter de 256 × 256 × 256.
+2. Le module complémentaire détermine quels types de blocs peuvent exister hors de la zone normale de la piste.
+3. Il charge et vérifie progressivement les articles de blocs par petits lots.
+4. Il applique un fondu aux matériaux des icônes des dossiers ou des blocs qui ne peuvent pas être placés à l'extérieur.
 
-A block may be allowed outside only when it uses the ground version and has no separate air version. The check is based on the block's loaded game object rather than a static block list.
+Un bloc peut être autorisé à l'extérieur uniquement lorsqu'il utilise sa version au sol et ne possède pas de version aérienne distincte. La vérification se base sur l'objet chargé du bloc dans le jeu, et non sur une liste statique.
 
-## Copy mode
+## Mode Copier
 
-Copy mode does not use an external file format. It creates an in-memory track snapshot using the same saver, memory, and track-loader objects used by the game.
+Le mode Copier n'utilise aucun format de fichier externe. Il crée un instantané de piste en mémoire à l'aide des mêmes objets de sauvegarde, de mémoire et de chargement que ceux utilisés par le jeu.
 
-The snapshot is loaded in a temporary track object. The addon then:
+L'instantané est chargé dans un objet de piste temporaire. Le module complémentaire :
 
-1. Enumerates every placed block.
-2. Calculates every grid tile occupied by each block.
-3. Keeps only items touched by the selected bounding box.
-4. Stores each item relative to the selection corner.
-5. Applies rotation to item coordinates.
-6. Prepares terrain and block variants for paste.
+1. Énumère chaque bloc placé.
+2. Calcule chaque tuile de la grille occupée par chaque bloc.
+3. Ne conserve que les éléments touchés par la boîte englobante sélectionnée.
+4. Stocke chaque élément par rapport au coin de la sélection.
+5. Applique la rotation aux coordonnées des éléments.
+6. Prépare les variantes de terrain et de blocs pour le collage.
 
-### Selection
+### Sélection
 
-The selection is a 3D area. The mouse drag determines its horizontal footprint; the mouse wheel or height controls extend it vertically.
+La sélection est une zone 3D. Le glisser-déposer de la souris détermine son emprise horizontale ; la molette ou le contrôle de hauteur étend cette zone verticalement.
 
-Copy mode supports:
+Le mode Copier prend en charge :
 
-- Manual drag selection
-- Selection of everything on the track
-- Clear selection
-- Copy
-- Cut
-- Paste
-- Right-click or button rotation
-- Height adjustment
-- Delete
+- La sélection par glisser-déposer manuel
+- La sélection de toute la piste
+- L'effacement de la sélection
+- Copier
+- Couper
+- Coller
+- La rotation avec le clic droit ou un bouton
+- Le réglage de hauteur
+- Supprimer
 
-Blocks belong to a selection if any occupied tile is inside the box. Terrain is included for the relevant columns.
+Un bloc appartient à la sélection si au moins une tuile occupée se trouve dans la boîte. Le terrain est inclus pour les colonnes concernées.
 
-### Paste planning
+### Planification du collage
 
-Before paste, `copy_paste.h` calculates the terrain and block states for the destination. It marks:
+Avant le collage, `copy_paste.h` calcule les états du terrain et des blocs à la destination. Il marque :
 
-- Blue: an item that will be placed
-- Red: terrain or blocks that cannot be placed
+- Bleu : un élément qui sera placé
+- Rouge : un terrain ou des blocs qui ne peuvent pas être placés
 
-Terrain is planned before ordinary blocks. The paste order also accounts for raised terrain and for blocks that must be rebuilt after undo-like operations.
+Le terrain est planifié avant les blocs ordinaires. L'ordre du collage tient aussi compte du terrain surélevé et des blocs qui doivent être reconstruits après des opérations similaires à une annulation.
 
-For each item, the addon calls the TMUnlimiter rebuild function or the editor placement check. A successful paste, cut, or delete operation is closed with the game's normal `UndoStep` integration.
+Pour chaque élément, le module complémentaire appelle la fonction de reconstruction de TMUnlimiter ou le contrôle de placement de l'éditeur. Une opération de collage, de coupe ou de suppression réussie se termine par l'intégration normale de `UndoStep` du jeu.
 
-Copy mode is limited to the lowest 64 storeys. A copy also remains tied to the environment/block collection from which it was taken.
+Le mode Copier est limité aux 64 étages les plus bas. Une copie reste également liée à l'environnement et à la collection de blocs dont elle provient.
 
-## Memory and undo model
+## Modèle mémoire et d'annulation
 
-The project uses several temporary game objects:
+Le projet utilise plusieurs objets temporaires du jeu :
 
-- Terrain tool and state arrays
-- Track snapshot and loaded snapshot result
-- Highlight marks and scene nodes
-- Interface icons and controls
-- Copied block references
+- Outil de terrain et tableaux d'état
+- Instantané de piste et résultat de chargement de l'instantané
+- Marques de surbrillance et nœuds de scène
+- Icônes et contrôles d'interface
+- Références aux blocs copiés
 
-References are retained during Copy mode and released when the editor closes or the snapshot is replaced.
+Les références sont conservées pendant le mode Copier puis libérées lorsque l'éditeur se ferme ou lorsque l'instantané est remplacé.
 
-The addon can modify the track through existing block rebuild and removal methods. It performs paste, cut, and delete as normal editor operations so that the result participates in the game's undo stack.
+Le module complémentaire peut modifier la piste via les méthodes existantes de reconstruction et de suppression des blocs. Il effectue les opérations de collage, de coupe et de suppression comme des opérations normales de l'éditeur afin que le résultat participe à la pile d'annulation du jeu.
 
-## Logging and debugging
+## Journalisation et débogage
 
-The log file is recreated at DLL attachment and records:
+Le fichier journal est recréé lors du chargement de la DLL et conserve :
 
-- Game and TMUnlimiter versions
-- Compatibility checks
-- Mode changes
-- Copy and paste statistics
-- Terrain decisions
-- Oversize block scans
-- Internal failures and exceptions
+- Les versions du jeu et de TMUnlimiter
+- Les vérifications de compatibilité
+- Les changements de mode
+- Les statistiques de copie et de collage
+- Les décisions relatives au terrain
+- Les analyses de blocs Oversize
+- Les erreurs internes et exceptions
 
-Optional tracing can be enabled with `debug: 1` at the top level of `description.yaml`, next to the DLL. Detailed trace output can be very large and may slow the game.
+Le traçage facultatif peut être activé avec `debug: 1` au niveau supérieur de `description.yaml`, à côté de la DLL. Une sortie de trace détaillée peut être très volumineuse et ralentir le jeu.
 
-The Linux branch uses `SAFE_TRY` and `SAFE_EXCEPT` compatibility macros and function-address helpers from `src/compat.h`.
+La branche Linux utilise les macros de compatibilité `SAFE_TRY` et `SAFE_EXCEPT`, ainsi que les fonctions d'aide liées aux adresses de fonctions provenant de `src/compat.h`.
 
-## Build paths
+## Chemins de compilation
 
 ### Windows
 
-Visual Studio 2022 or Visual Studio Build Tools with C++ must be installed.
+Visual Studio 2022 ou les outils Visual Studio Build Tools avec C++ doivent être installés.
 
-`build.bat` uses `vswhere.exe` to locate the toolchain, initializes the x86 environment, compiles `src/editor_plus.cpp`, and links `build/UnlimiterEditorPlus.dll`.
+`build.bat` utilise `vswhere.exe` pour localiser la chaîne d'outils, initialise l'environnement x86, compile `src/editor_plus.cpp` et lie `build/UnlimiterEditorPlus.dll`.
 
 ### Linux
 
-Install a 32-bit MinGW-w64 toolchain and run:
+Installez une chaîne d'outils 32 bits MinGW-w64, puis lancez :
 
 ```sh
 ./build.sh
 ```
 
-By default, the script uses `i686-w64-mingw32-g++` and `i686-w64-mingw32-windres`. Set `CXX` or `WINDRES` to override those tool names.
+Par défaut, le script utilise `i686-w64-mingw32-g++` et `i686-w64-mingw32-windres`. Définissez `CXX` ou `WINDRES` pour remplacer ces noms d'outils.
 
-The Linux build produces the Windows 32-bit DLL for use in Wine or Windows.
+La compilation Linux produit la DLL Windows 32 bits destinée à être utilisée dans Wine ou Windows.
 
-## Extension and maintenance
+## Extension et maintenance
 
-When changing editor behavior, keep compatibility checks in `src/game.h` aligned with all fixed addresses and method-table assumptions.
+Lors d'une modification du comportement de l'éditeur, conservez les vérifications de compatibilité de `src/game.h` alignées avec toutes les adresses fixes et les hypothèses liées à la table de méthodes.
 
-Before changing Copy mode:
+Avant de modifier le mode Copier :
 
-- Check the block item and tile limits.
-- Preserve reference counting for temporary block objects.
-- Verify selection and terrain cleanup.
-- Test cut/copy/paste/undo as complete operations.
+- Vérifiez les limites des éléments de blocs et des tuiles.
+- Préservez le comptage des références pour les objets temporaires de blocs.
+- Vérifiez le nettoyage de la sélection et du terrain.
+- Testez coupe/copie/collage/annulation comme opérations complètes.
 
-Before changing the UI:
+Avant de modifier l'interface :
 
-- Verify frame scaling and control offsets.
-- Keep controls hidden during test drives or when the interface is hidden.
-- Preserve existing click and Alt/view behavior.
+- Vérifiez la mise à l'échelle du cadre et les décalages des contrôles.
+- Conservez les contrôles masqués pendant les essais de conduite ou lorsque l'interface est masquée.
+- Préservez les comportements existants des clics et du déplacement Alt/vue.
