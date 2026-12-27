@@ -26,7 +26,6 @@ static DWORD g_held;                                                    // the b
 // How far this event moves the height: 1, -1 or 0. The game stops the cursor at the ground, so its own height is no use for a copy
 // that is higher than the cursor. The caller (4A80A0) still has the input: +0 what it is (kind +C, number +10), +4 how much.
 static int Notch(MouseEvent* e) {
-    TRACE("event=%p, up=%lu, down=%lu", e, e ? e->up : 0, e ? e->down : 0);
     static bool told;
     SAFE_TRY {
         DWORD input = At((DWORD)e, 0x18C);
@@ -47,8 +46,6 @@ static int Notch(MouseEvent* e) {
 }
 // From the mouse handler: in copy mode the editor never sees a button, so it places and erases nothing
 static void TakeClick(DWORD editor, MouseEvent* e) {
-    TRACE("editor=0x%08lX, event=%p, cursor=(%lu,%lu,%lu), buttons=(place=%lu, erase=%lu), direction=%lu->%lu",
-        editor, e, e ? e->now.x : 0, e ? e->now.y : 0, e ? e->now.z : 0, e ? e->place : 0, e ? e->erase : 0, e ? e->oldDir : 0, e ? e->dir : 0);
     static bool viewing; static Coord last;
     const bool view = At(editor, VIEWING) != 0;                         // Alt: the mouse moves the view
     if (viewing && !view) At(editor, PLACE_BUTTON) = 0;                 // Alt was let go first: a button that is still down is no click
@@ -66,27 +63,24 @@ static void TakeClick(DWORD editor, MouseEvent* e) {
     }
     At(editor, PLACE_BUTTON_WAS) = At(editor, DRAGGING) = At(editor, ERASE_BUTTON) = e->place = e->erase = 0;
 }
-static void ForgetClicks() { TRACE(""); g_copyPressed = g_pasteNow = false; g_notches = g_turns = 0; }
-static bool ButtonDown() { TRACE(""); return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0; }
+static void ForgetClicks() { g_copyPressed = g_pasteNow = false; g_notches = g_turns = 0; }
+static bool ButtonDown() { return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0; }
 
 // ---- The selected box
 static Area Between(Coord a, Coord b) {
-    TRACE("from=(%lu,%lu,%lu), to=(%lu,%lu,%lu)", a.x, a.y, a.z, b.x, b.y, b.z);
     auto Fit = [](DWORD v) { return min((int)v, MAP_MAX - 1); };
     return Area{ Fit(min(a.x, b.x)), Fit(min(a.z, b.z)), Fit(max(a.x, b.x)), Fit(max(a.z, b.z)), 0, 0 };
 }
-static bool SameColumns(const Area& a, const Area& b) { TRACE("left=(%d,%d)-(%d,%d), right=(%d,%d)-(%d,%d)", a.x0, a.z0, a.x1, a.z1, b.x0, b.z0, b.x1, b.z1); return a.x0 == b.x0 && a.z0 == b.z0 && a.x1 == b.x1 && a.z1 == b.z1; }
-static void StartBox(Coord c) { TRACE("cursor=(%lu,%lu,%lu)", c.x, c.y, c.z); g_boxFrom = c.y; g_boxTall = 0; g_all = false; }      // at the cursor, also inside a hill
+static bool SameColumns(const Area& a, const Area& b) { return a.x0 == b.x0 && a.z0 == b.z0 && a.x1 == b.x1 && a.z1 == b.z1; }
+static void StartBox(Coord c) { g_boxFrom = c.y; g_boxTall = 0; g_all = false; }      // at the cursor, also inside a hill
 // The box is one storey high, at the height of the cursor. Only the wheel makes it higher, or lower than where it started.
 static void FitBox(DWORD map, Area* a, int notches) {
-    TRACE("map=0x%08lX, area=%p, scrollNotches=%d", map, a, notches);
     int last = max(1, (int)min(SizeY(map), (DWORD)STOREYS)) - 1, from = min(g_boxFrom, last), to = max(0, min(from + g_boxTall + notches, last));
     g_boxTall = to - from; a->y0 = min(from, to); a->y1 = max(from, to);
 }
 // Everything that was built: the smallest box around all blocks, also those outside, and all terrain that is not the plain ground of an
 // empty track. So it can be moved. Blocks above the storeys copy mode works with stay out: they could be cut, but not pasted. false: there is nothing.
 static bool WholeTrack(DWORD map, Area* a) {
-    TRACE("map=0x%08lX, areaOut=%p", map, a);
     static Tile t[BLOCK_TILES]; const DWORD plain = PlainGround(map), ground = GroundLevel(map);
     *a = Area{ MAP_MAX, MAP_MAX, -1, -1, MAP_MAX, -1 };
     auto Add = [&](int x, int y, int z) {
@@ -108,9 +102,8 @@ static bool WholeTrack(DWORD map, Area* a) {
 
 // ---- On and off
 // While the bulldozer is on, it moves the cursor to the blocks under the mouse and takes them in hand
-static void BulldozerAway(DWORD editor) { TRACE("editor=0x%08lX", editor); if (At(editor, BULLDOZER)) BulldozerOff_F()(editor, 0); }
+static void BulldozerAway(DWORD editor) { if (At(editor, BULLDOZER)) BulldozerOff_F()(editor, 0); }
 static void PutBlockAway(DWORD map) {                                   // no block in hand; the last one comes back when the mode ends
-    TRACE("map=0x%08lX", map);
     if (!Held(map)) return;
     g_copyStep = "putting the block away";
     DWORD held = Held(map); AddRef_F()(held);
@@ -118,7 +111,6 @@ static void PutBlockAway(DWORD map) {                                   // no bl
     g_held = held; SetHeld_F()(map, 0);
 }
 static void SetCopy(DWORD editor, bool on, bool quiet = false) {
-    TRACE("editor=0x%08lX, enabled=%d, quiet=%d", editor, on, quiet);
     if (g_copy == on) return;
     ForgetClicks();
     g_copy = on; g_active = MARK; g_dragging = g_marked = g_all = g_hoverKnown = false; g_turn = g_lift = 0; g_redraw = g_say = true;
@@ -139,7 +131,6 @@ static void SetCopy(DWORD editor, bool on, bool quiet = false) {
     }
 }
 static void ForgetCopy() {                                              // the editor is gone, and with it the scene and the track
-    TRACE("");
     ForgetClicks();
     g_copy = g_copyClicked = g_dragging = g_marked = g_blueOn = g_redOn = false; g_red = g_redNode = g_held = 0;
     SAFE_TRY { DropItems(); DropSnapshot(); } SAFE_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { g_itemCount = 0; g_snapshot = 0; }
@@ -147,7 +138,6 @@ static void ForgetCopy() {                                              // the e
 
 // ---- The tools
 static bool CopyArea(DWORD editor) {
-    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", editor, g_area.x0, g_area.y0, g_area.z0, g_area.x1, g_area.y1, g_area.z1);
     DWORD map = MapOf(editor), track = 0;
     g_copyStep = "copying"; g_tooMuch = false;
     DWORD opened = TakeSnapshot(editor) ? OpenSnapshot(map, &track) : 0;
@@ -166,21 +156,18 @@ static bool CopyArea(DWORD editor) {
     return true;
 }
 static void SelectAll(DWORD editor) {
-    TRACE("editor=0x%08lX", editor);
     g_marked = g_all = WholeTrack(MapOf(editor), &g_area); g_active = MARK;
     Sound(editor, g_marked ? SOUND_OFF : SOUND_REFUSED);
     if (g_marked) Log("copy: selected everything, %d,%d,%d to %d,%d,%d", g_area.x0, g_area.y0, g_area.z0, g_area.x1, g_area.y1, g_area.z1);
     else { Say("Nothing to select", "The track is empty"); g_say = false; }
 }
 static void CutArea(DWORD editor) {
-    TRACE("editor=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", editor, g_area.x0, g_area.y0, g_area.z0, g_area.x1, g_area.y1, g_area.z1);
     if (!CopyArea(editor)) return;                                      // nothing is deleted without a copy of it
     char line[64]; int n = DeleteArea(editor, g_area);
     sprintf(line, "Cut %d block%s", n, n == 1 ? "" : "s"); Say(line, "Click to paste it"); g_say = false;
     g_marked = g_all = false;                                           // nothing is left there, and a second Cut would replace the copy with bare ground
 }
 static void UseTool(DWORD editor, int tool) {
-    TRACE("editor=0x%08lX, tool=%d", editor, tool);
     switch (tool) {
         case MARK: g_active = MARK; Sound(editor, SOUND_OFF); break;
         case WHOLE: SelectAll(editor); break;
@@ -200,7 +187,6 @@ static void UseTool(DWORD editor, int tool) {
     }
 }
 static void Tools(DWORD editor) {
-    TRACE("editor=0x%08lX", editor);
     for (int t = 0; t < TOOLS; t++) {
         if (!g_toolClicked[t]) continue;
         g_toolClicked[t] = false; g_redraw = g_say = true; g_copyPressed = g_dragging = false;
@@ -211,7 +197,6 @@ static void Tools(DWORD editor) {
 // ---- Every frame
 #ifdef DEVELOPER
 static void LogTrack(DWORD map) {                                       // to see whether undo brings back exactly what was there
-    TRACE("map=0x%08lX", map);
     static unsigned __int64 seen[MAP_MAX][MAP_MAX]; memset(seen, 0, sizeof seen);
     int kinds[8] = { 0 }, raised = 0, twice = 0; ReadGround(map, map);
     EachBlock(map, [&](DWORD b, DWORD) {
@@ -225,7 +210,6 @@ static void LogTrack(DWORD map) {                                       // to se
 }
 #endif
 static void MarkStep(DWORD editor, int notches) {
-    TRACE("editor=0x%08lX, scrollNotches=%d", editor, notches);
     DWORD map = MapOf(editor);
     if (!g_dragging) notches = 0;                                       // once the button is up, the box stays as it is
     if (g_copyPressed) { g_dragging = g_marked = true; g_dragFrom = g_copyAt; g_say = true; notches = 0; StartBox(g_copyAt); }
@@ -255,14 +239,12 @@ static void MarkStep(DWORD editor, int notches) {
     Say(size, what);
 }
 static void SayPaste(int skipped) {
-    TRACE("skippedColumns=%d", skipped);
     char line[64], red[64];
     if (g_lift) sprintf(line, "Height %+d", g_lift); else strcpy(line, "Click to paste");
     if (g_skipBlocks) sprintf(red, "Red: %d will not fit", g_skipBlocks); else strcpy(red, "Red: terrain stays");
     Say(line, skipped ? red : g_lift ? "Click to paste" : "Scroll for the height");
 }
 static void PasteStep(DWORD editor) {
-    TRACE("editor=0x%08lX", editor);
     DWORD map = MapOf(editor);
     if (!g_hoverKnown) {
         if (!g_pasteNow) { if (g_say) Say("Click to paste", ""); return; }
@@ -283,7 +265,6 @@ static void PasteStep(DWORD editor) {
     ShowStates(editor);
 }
 static void CopyStep(DWORD editor) {
-    TRACE("editor=0x%08lX", editor);
     static DWORD lastCount; static bool lastOversize;
     DWORD map = MapOf(editor);
     if (At(editor, BULLDOZER)) { Log("copy: the bulldozer was switched on"); SetCopy(editor, false, true); return; }
@@ -306,7 +287,6 @@ static void CopyStep(DWORD editor) {
     ForgetClicks();
 }
 static void UpdateCopy(DWORD editor) {                                  // from the timer, between frames
-    TRACE("editor=0x%08lX", editor);
     if (g_copyClicked) { g_copyClicked = false; SetCopy(editor, !g_copy && !g_copyOff); }
     SAFE_TRY {
         if (g_copy) CopyStep(editor); else memset(g_toolClicked, 0, sizeof g_toolClicked);

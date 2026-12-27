@@ -48,19 +48,18 @@ static const Code COPY_CODE[] = {
     { 0x848630, { 0x8B, 0x91, 0x9C, 0x00, 0x00, 0x00, 0x33, 0xC0 } },
     { 0x848BA0, { 0x56, 0x8B, 0x74, 0x24, 0x08, 0x8B, 0xC1, 0x57 } },
 };
-static bool CopyGameMatches() { TRACE(""); return SameHandlers("copy", COPY_HANDLERS) & SameCode("copy", COPY_CODE); }
+static bool CopyGameMatches() { return SameHandlers("copy", COPY_HANDLERS) & SameCode("copy", COPY_CODE); }
 
 static bool g_copyOff;                                                  // copy mode does not work here
 static const char* g_copyStep = "";                                     // what is being done, for the log if it fails
 
 // ---- The snapshot
 static DWORD g_snapshot;                                                // the file in memory, or 0
-static void Destroy(DWORD object, DWORD slot) { TRACE("object=0x%08lX, vtableOffset=0x%lX", object, slot); if (object) ((void(__thiscall*)(DWORD, int))At(At(object, 0), slot))(object, 1); }
-static void DropSnapshot() { TRACE(""); Destroy(g_snapshot, 0); g_snapshot = 0; }
-static DWORD TrackLoader() { TRACE(""); return At(At(At(LOADERS + g_shift, 0) + 0x24, 0), 11 * 4); }
+static void Destroy(DWORD object, DWORD slot) { if (object) ((void(__thiscall*)(DWORD, int))At(At(object, 0), slot))(object, 1); }
+static void DropSnapshot() { Destroy(g_snapshot, 0); g_snapshot = 0; }
+static DWORD TrackLoader() { return At(At(At(LOADERS + g_shift, 0) + 0x24, 0), 11 * 4); }
 
 static bool TakeSnapshot(DWORD editor) {                                // the same steps as 4BC7A0, but not in the undo list
-    TRACE("editor=0x%08lX", editor);
     DWORD saver = SaverInit_F()(NewObject(0x4C));
     SaverTrack_F()(saver, MapOf(editor), OwnerOf(editor));
     DropSnapshot();
@@ -73,7 +72,6 @@ static bool TakeSnapshot(DWORD editor) {                                // the s
     return saved != 0;
 }
 static DWORD OpenSnapshot(DWORD map, DWORD* track) {                    // to be released
-    TRACE("map=0x%08lX, trackOut=%p", map, track);
     DWORD result = 0;
     int loaded = ((int(__cdecl*)(DWORD, DWORD*))(LOAD_AT + g_shift))(g_snapshot, &result);
     if (!loaded || !result) { Log("copy: the copy could not be loaded"); return 0; }
@@ -89,24 +87,22 @@ static const int STOREYS = 64;                                          // copy 
 struct Tile { int x, z, y; };
 struct Area {                                                           // a box. Ground is solid: it belongs to the box from the storey above it downwards.
     int x0, z0, x1, z1, y0, y1;
-    int W() const { TRACE("this=%p, bounds=(%d,%d)-(%d,%d)", this, x0, z0, x1, z1); return x1 - x0 + 1; }
-    int D() const { TRACE("this=%p, bounds=(%d,%d)-(%d,%d)", this, x0, z0, x1, z1); return z1 - z0 + 1; }
-    bool Has(int x, int z) const { TRACE("this=%p, x=%d, z=%d, bounds=(%d,%d)-(%d,%d)", this, x, z, x0, z0, x1, z1); return x >= x0 && x <= x1 && z >= z0 && z <= z1; }
+    int W() const { return x1 - x0 + 1; }
+    int D() const { return z1 - z0 + 1; }
+    bool Has(int x, int z) const { return x >= x0 && x <= x1 && z >= z0 && z <= z1; }
 };
-static bool OnGrid(int x, int z) { TRACE("x=%d, z=%d", x, z); return x >= 0 && z >= 0 && x < MAP_MAX && z < MAP_MAX; }
-static unsigned __int64 Storey(int y) { TRACE("y=%d", y); return 1ull << max(0, min(y, STOREYS - 1)); }
-static unsigned __int64 UpTo(int y) { TRACE("y=%d", y); return Storey(y) | (Storey(y) - 1); }
+static bool OnGrid(int x, int z) { return x >= 0 && z >= 0 && x < MAP_MAX && z < MAP_MAX; }
+static unsigned __int64 Storey(int y) { return 1ull << max(0, min(y, STOREYS - 1)); }
+static unsigned __int64 UpTo(int y) { return Storey(y) | (Storey(y) - 1); }
 
-static DWORD Kind(DWORD block) { TRACE("block=0x%08lX", block); DWORD info = InfoOf(block); return info ? At(info, 0x7C) : 0; }      // 0 and 1 are terrain
-static bool IsTerrain(DWORD block) { TRACE("block=0x%08lX", block); return Kind(block) < 2; }
+static DWORD Kind(DWORD block) { DWORD info = InfoOf(block); return info ? At(info, 0x7C) : 0; }      // 0 and 1 are terrain
+static bool IsTerrain(DWORD block) { return Kind(block) < 2; }
 static bool SameBlock(DWORD a, DWORD b) {
-    TRACE("left=0x%08lX, right=0x%08lX", a, b);
     return InfoOf(a) == InfoOf(b) && YOf(a) == YOf(b) && DirOf(a) == DirOf(b) && !((FlagsOf(a) ^ FlagsOf(b)) & SHAPE);
 }
 // The game turns a model around the size of its version: +58 for the ground, +64 for the air (60B320). In the air, a block without
 // an air version shows the ground model, but is turned around the size for the air. So it stands this far from where it should.
 static Tile AirShift(DWORD real, int dir) {
-    TRACE("blockInfo=0x%08lX, direction=%d", real, dir);
     Tile s = { 0, 0 };
     if (At(real, 0xF4)) return s;
     int x = At(real, 0x64) - At(real, 0x58), z = At(real, 0x6C) - At(real, 0x60);
@@ -118,7 +114,6 @@ static Tile AirShift(DWORD real, int dir) {
 // The cells of the grid a placed block fills
 static const int BLOCK_TILES = 512;
 static int TilesOf(DWORD block, Tile* out, int room) {
-    TRACE("block=0x%08lX, output=%p, capacity=%d", block, out, room);
     int n = 0;
     for (DWORD i = 0; i < At(block, 0x28); i++) {
         Coord c = { 0 }; UnitPlace_F()(At(At(block, 0x2C), i * 4), &c);
@@ -142,7 +137,6 @@ static int TilesOf(DWORD block, Tile* out, int room) {
 }
 // A block belongs to the box if any part of it is inside, so nothing is cut off at the edge
 static bool Touches(const Area& a, const Tile* t, int n) {
-    TRACE("area=%p, tiles=%p, tileCount=%d", &a, t, n);
     for (int i = 0; i < n; i++) if (a.Has(t[i].x, t[i].z) && t[i].y >= a.y0 && t[i].y <= a.y1) return true;
     return false;
 }
@@ -152,11 +146,9 @@ static bool Touches(const Area& a, const Tile* t, int n) {
 static DWORD g_groundBlock[MAP_MAX][MAP_MAX];
 static unsigned __int64 g_land[MAP_MAX][MAP_MAX];                       // the heights of all pieces, one bit for each storey
 static bool IsPiece(DWORD map, DWORD block) {                           // terrain in a place where it can be
-    TRACE("map=0x%08lX, block=0x%08lX", map, block);
     return IsTerrain(block) && XOf(block) < MAP_MAX && ZOf(block) < MAP_MAX && YOf(block) < SizeY(map);
 }
 static void ReadGround(DWORD map, DWORD track) {
-    TRACE("map=0x%08lX, track=0x%08lX", map, track);
     memset(g_groundBlock, 0, sizeof g_groundBlock); memset(g_land, 0, sizeof g_land);
     EachBlock(track, [&](DWORD b, DWORD) {
         if (!IsPiece(map, b)) return;
@@ -165,24 +157,21 @@ static void ReadGround(DWORD map, DWORD track) {
         if (!low || YOf(b) <= YOf(low)) low = b;
     });
 }
-static bool IsRaised(DWORD block) { TRACE("block=0x%08lX", block); return g_groundBlock[XOf(block)][ZOf(block)] != block; }      // a piece above the ground. After ReadGround.
+static bool IsRaised(DWORD block) { return g_groundBlock[XOf(block)][ZOf(block)] != block; }      // a piece above the ground. After ReadGround.
 static int GroundLevel(DWORD map) {                                     // of an empty track
-    TRACE("map=0x%08lX", map);
     DWORD deco = At(map, 0x114) ? At(At(map, 0x114), 0x58) : 0;
     return deco ? At(deco, 0x38) & 0xFF : 0;
 }
-static DWORD PlainGround(DWORD map) { TRACE("map=0x%08lX", map); DWORD base = At(Collection(map), 0x38); return base ? At(base, 0x30) : 0; }      // the block type an empty track is made of
+static DWORD PlainGround(DWORD map) { DWORD base = At(Collection(map), 0x38); return base ? At(base, 0x30) : 0; }      // the block type an empty track is made of
 static DWORD GroundAt(DWORD map, int x, int z) {
-    TRACE("map=0x%08lX, x=%d, z=%d", map, x, z);
     Coord c = { (DWORD)x, 0, (DWORD)z };
     return g_groundBlock[x][z] ? g_groundBlock[x][z] : BlockAt_F()(map, c);
 }
 static int SurfaceAt(DWORD map, int x, int z) {                         // the first storey above the ground. After ReadGround.
-    TRACE("map=0x%08lX, x=%d, z=%d", map, x, z);
     if (x >= (int)SizeX(map) || z >= (int)SizeZ(map)) return GroundLevel(map) + 1;
     return (g_groundBlock[x][z] ? (int)YOf(g_groundBlock[x][z]) : ((BYTE*)At(map, 0x48))[x * SizeZ(map) + z]) + 1;
 }
-static bool PieceInBox(const Area& a, int x, int y, int z, bool ground) { TRACE("area=%p, x=%d, y=%d, z=%d, ground=%d", &a, x, y, z, ground); return a.Has(x, z) && y + 1 >= a.y0 && (ground || y <= a.y1); }
+static bool PieceInBox(const Area& a, int x, int y, int z, bool ground) { return a.Has(x, z) && y + 1 >= a.y0 && (ground || y <= a.y1); }
 
 // ---- What is in the copy, relative to the corner of the area
 struct Item {
@@ -201,14 +190,12 @@ static int g_lift, g_liftMin, g_liftMax;                                // store
 
 // One turn takes each direction to the next, so a tile at x, z of a W x D area goes to D-1-z, x.
 static Tile Turned(Tile t, int turns) {
-    TRACE("tile=(%d,%d,%d), turns=%d", t.x, t.z, t.y, turns);
     int w = g_clipW, d = g_clipD;
     for (; turns; turns--) { t = Tile{ d - 1 - t.z, t.x, t.y }; int k = w; w = d; d = k; }
     return t;
 }
 // The corner a turned block is placed by: the game gives every direction its smallest x and z
 static Tile TurnedCorner(const Item& it, int turns) {
-    TRACE("item=%p, origin=(%d,%d,%d), size=%dx%d, tileCount=%d, turns=%d", &it, it.x, it.y, it.z, it.w, it.d, it.tiles, turns);
     if (it.w > 0 && it.d > 0) {                                         // from its size, a block does not have to fill all of it
         Tile a = Turned(Tile{ it.x, it.z }, turns), b = Turned(Tile{ it.x + it.w - 1, it.z + it.d - 1 }, turns);
         return Tile{ min(a.x, b.x), min(a.z, b.z) };
@@ -221,9 +208,8 @@ static Tile TurnedCorner(const Item& it, int turns) {
     return best;
 }
 
-static void DropItems() { TRACE(""); while (g_itemCount) Release_F()(g_items[--g_itemCount].info); }
+static void DropItems() { while (g_itemCount) Release_F()(g_items[--g_itemCount].info); }
 static void AddItem(const Area& a, DWORD b, DWORD index, bool base, const Tile* t, int n) {
-    TRACE("area=%p, block=0x%08lX, index=%lu, base=%d, tiles=%p, tileCount=%d", &a, b, index, base, t, n);
     Item& it = g_items[g_itemCount++];
     it.index = index; it.info = InfoOf(b); it.flags = FlagsOf(b); AddRef_F()(it.info);
     it.x = XOf(b) - a.x0; it.y = YOf(b); it.z = ZOf(b) - a.z0; it.dir = DirOf(b) & 3;
@@ -241,7 +227,6 @@ static void AddItem(const Area& a, DWORD b, DWORD index, bool base, const Tile* 
     g_clipBlocks += !it.terrain;
 }
 static void ListItems(DWORD map, DWORD track, const Area& a) {
-    TRACE("map=0x%08lX, track=0x%08lX, area=(%d,%d,%d)-(%d,%d,%d)", map, track, a.x0, a.y0, a.z0, a.x1, a.y1, a.z1);
     static Tile t[BLOCK_TILES]; int noTiles = 0, low = 9999, high = 0;
     DropItems(); ReadGround(map, track);
     g_tileCount = g_clipBlocks = 0; g_tooMuch = false; g_copyFrom = Collection(map);

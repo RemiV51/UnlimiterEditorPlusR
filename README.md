@@ -79,8 +79,6 @@ Look at the first lines of `UnlimiterEditorPlus.log`, next to the DLL in `Unlimi
 
 When you report a problem, please add this file and your TMUnlimiter version. The log is started again with every start of the game. Nations Forever was not tried.
 
-To log function names and their input parameters for debugging, add `debug: 1` at the top level of `description.yaml`, next to the DLL. The detailed trace is written to the same log file; remove the setting or change it to `debug: 0` to disable it. This produces a very large log and can slow the game while enabled.
-
 ## Building
 You need Visual Studio 2022, or its Build Tools, with C++. `build.bat` builds `build\UnlimiterEditorPlus.dll`.
 
